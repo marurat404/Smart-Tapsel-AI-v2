@@ -1,0 +1,51 @@
+const AuditService = {
+
+  record({ user, modul, aksi, targetId = '-', before = null, after = null, keterangan = '' }) {
+    try {
+      const cleanBefore = this.maskSensitive_(before);
+      const cleanAfter = this.maskSensitive_(after);
+      const namaUser = (user && user.nama_lengkap) ? user.nama_lengkap : 'ANONYMOUS';
+      const nipUser = (user && user.nip_baru) ? user.nip_baru : 'GUEST';
+      const roleUser = (user && user.role) ? user.role : 'GUEST';
+      const ts = SheetRepository.nowTimestamp();
+
+      const autoKet = keterangan || `${namaUser} (NIP: ${nipUser}) melakukan ${aksi} pada modul ${modul} (Target: ${targetId}) pada ${ts}.`;
+
+      const entry = {
+        log_id: SheetRepository.generateId('LOG'),
+        timestamp: ts,
+        nip_user: nipUser,
+        nama_user: namaUser,
+        role: roleUser,
+        modul: modul || 'SYSTEM',
+        aksi: aksi || 'UNKNOWN',
+        target_id: String(targetId || '-'),
+        keterangan: autoKet,
+        before_json: this.safeJson_(cleanBefore),
+        after_json: this.safeJson_(cleanAfter)
+      };
+
+      SheetRepository.insert(Config.SHEETS.AUDIT_LOGS, entry);
+    } catch (err) {
+      Logger.log('[AUDIT_ERROR] ' + err.message);
+    }
+  },
+
+  maskSensitive_(obj) {
+    if (!obj || typeof obj !== 'object') return obj;
+    const copy = Object.assign({}, obj);
+    if (copy.password_hash) copy.password_hash = '[HIDDEN]';
+    if (copy.password) copy.password = '[HIDDEN]';
+    return copy;
+  },
+
+  safeJson_(obj) {
+    if (!obj) return '{}';
+    try {
+      const str = JSON.stringify(obj);
+      return str.length > 40000 ? str.substring(0, 40000) + '...(truncated)' : str;
+    } catch (e) {
+      return '{}';
+    }
+  }
+};

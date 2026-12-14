@@ -1,0 +1,169 @@
+const SheetRepository = {
+
+  withScriptLock(callback, timeoutMs = 15000) {
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(timeoutMs)) {
+      throw { code: 409, message: 'Sistem sedang memproses transaksi lain. Silakan coba beberapa detik lagi.' };
+    }
+    try {
+      return callback();
+    } finally {
+      lock.releaseLock();
+    }
+  },
+
+  getSpreadsheet_() {
+    const ssId = Config.getProp('SPREADSHEET_ID', true);
+    return SpreadsheetApp.openById(ssId);
+  },
+
+  getSheet_(sheetName) {
+    const sheet = this.getSpreadsheet_().getSheetByName(sheetName);
+    if (!sheet) {
+      throw { code: 500, message: `Sheet '${sheetName}' tidak ditemukan. Jalankan upgradeSmartTapselV21() terlebih dahulu.` };
+    }
+    return sheet;
+  },
+
+  normalizeCell_(val, tz) {
+    if (val instanceof Date) {
+      const h = val.getHours(), m = val.getMinutes(), s = val.getSeconds();
+      return (h === 0 && m === 0 && s === 0)
+        ? Utilities.formatDate(val, tz, 'yyyy-MM-dd')
+        : Utilities.formatDate(val, tz, 'yyyy-MM-dd HH:mm:ss');
+    }
+    return val;
+  },
+
+  getAll(sheetName, useCache = false) {
+    const cacheKey = `DB21_${sheetName}`;
+    if (useCache) {
+      const cached = CacheService.getScriptCache().get(cacheKey);
+      if (cached) {
+        try { return JSON.parse(cached); } catch (e) {}
+      }
+    }
+
+    const sheet = this.getSheet_(sheetName);
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow <= 1 || lastCol === 0) return [];
+
+    const values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    const headers = values[0].map(h => String(h).trim());
+    const tz = Session.getScriptTimeZone();
+    const result = [];
+
+    for (let i = 1; i < values.length; i++) {
+      const row = values[i];
+      if (row.every(cell => cell === '' || cell === null)) continue;
+
+      const obj = {};
+      for (let j = 0; j < headers.length; j++) {
+        obj[headers[j]] = this.normalizeCell_(row[j], tz);
+      }
+      result.push(obj);
+    }
+
+    if (useCache) {
+      try {
+        const serialized = JSON.stringify(result);
+        if (serialized.length < 95000) {
+          CacheService.getScriptCache().put(cacheKey, serialized, Config.CACHE_TTL.MASTER_DATA);
+        }
+      } catch (e) {}
+    }
+    return result;
+  },
+
+  invalidateCache(sheetName) {
+    try { CacheService.getScriptCache().remove(`DB21_${sheetName}`); } catch (e) {}
+  },
+
+  insert(sheetName, rowObj) {
+    const sheet = this.getSheet_(sheetName);
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+    const rowArray = headers.map(h => (rowObj[h] !== undefined && rowObj[h] !== null ? rowObj[h] : ''));
+    sheet.appendRow(rowArray);
+    this.invalidateCache(sheetName);
+    return rowObj;
+  },
+
+  insertBatch(sheetName, rowObjList) {
+    if (!rowObjList || rowObjList.length === 0) return [];
+    const sheet = this.getSheet_(sheetName);
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+    const matrix = rowObjList.map(obj =>
+      headers.map(h => (obj[h] !== undefined && obj[h] !== null ? obj[h] : ''))
+    );
+    const startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, matrix.length, headers.length).setValues(matrix);
+    this.invalidateCache(sheetName);
+    return rowObjList;
+  },
+
+  updateById(sheetName, idField, idValue, updatesObj) {
+    const sheet = this.getSheet_(sheetName);
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow <= 1) throw { code: 404, message: `Data '${idValue}' tidak ditemukan di ${sheetName}.` };
+
+    const values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    const headers = values[0].map(h => String(h).trim());
+    const idColIndex = headers.indexOf(idField);
+    const tz = Session.getScriptTimeZone();
+    if (idColIndex === -1) throw { code: 500, message: `Kolom '${idField}' tidak ditemukan di ${sheetName}.` };
+
+    for (let i = 1; i < values.length; i++) {
+      if (String(values[i][idColIndex]) === String(idValue)) {
+        const before = {};
+        const after = {};
+        const newRow = headers.map((h, idx) => {
+          const cleanPrev = this.normalizeCell_(values[i][idx], tz);
+          before[h] = cleanPrev;
+          const nextVal = updatesObj.hasOwnProperty(h) ? updatesObj[h] : cleanPrev;
+          after[h] = this.normalizeCell_(nextVal, tz);
+          return nextVal;
+        });
+
+        sheet.getRange(i + 1, 1, 1, headers.length).setValues([newRow]);
+        this.invalidateCache(sheetName);
+        return { before, after };
+      }
+    }
+    throw { code: 404, message: `Data '${idValue}' tidak ditemukan di ${sheetName}.` };
+  },
+
+  deleteById(sheetName, idField, idValue) {
+    const sheet = this.getSheet_(sheetName);
+    const lastRow = sheet.getLastRow();
+    const lastCol = sheet.getLastColumn();
+    if (lastRow <= 1) throw { code: 404, message: `Data '${idValue}' tidak ditemukan.` };
+
+    const values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    const headers = values[0].map(h => String(h).trim());
+    const idColIndex = headers.indexOf(idField);
+    const tz = Session.getScriptTimeZone();
+
+    for (let i = 1; i < values.length; i++) {
+      if (String(values[i][idColIndex]) === String(idValue)) {
+        const before = {};
+        headers.forEach((h, idx) => { before[h] = this.normalizeCell_(values[i][idx], tz); });
+        sheet.deleteRow(i + 1);
+        this.invalidateCache(sheetName);
+        return before;
+      }
+    }
+    throw { code: 404, message: `Data '${idValue}' tidak ditemukan.` };
+  },
+
+  generateId(prefix) {
+    const datePart = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd');
+    const randPart = Utilities.getUuid().substring(0, 6).toUpperCase();
+    return `${prefix}-${datePart}-${randPart}`;
+  },
+
+  nowTimestamp() {
+    return Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+  }
+};

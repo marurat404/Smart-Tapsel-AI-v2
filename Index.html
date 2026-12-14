@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <base target="_top">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SMART TAPSEL — Sistem Monitoring Aktivitas &amp; Reportase Tim</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
+  <?!= include('css_main'); ?>
+</head>
+<body>
+  <div id="global-loader" class="loader-overlay d-none">
+    <div class="text-center bg-white p-4 rounded-3 shadow-lg">
+      <div class="spinner-border text-primary mb-2" role="status"></div>
+      <div class="small fw-semibold text-secondary" id="loader-text">Memuat data...</div>
+    </div>
+  </div>
+
+  <div class="toast-container position-fixed top-0 end-0 p-3" id="toast-container" style="z-index: 1090;"></div>
+
+  <div class="app-wrapper">
+    <aside class="sidebar" id="app-sidebar">
+      <div class="sidebar-brand">
+        <div class="d-flex align-items-center gap-2">
+          <div class="brand-icon"><i class="bi bi-speedometer2"></i></div>
+          <div>
+            <div class="fw-bold lh-1">SMART TAPSEL</div>
+            <small class="text-white-50" style="font-size: 0.68rem;">BPS Kab. Tapanuli Selatan</small>
+          </div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-label">PUBLIK</div>
+        <a href="javascript:void(0)" class="nav-item-link active" data-view="dashboard" onclick="RouterUI.navigate('dashboard')">
+          <i class="bi bi-pie-chart-fill"></i> <span>Dashboard Statistik</span>
+        </a>
+
+        <div class="nav-label mt-3">OPERASIONAL TIM</div>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="monitoring" onclick="RouterUI.navigate('monitoring')">
+          <i class="bi bi-kanban-fill"></i> <span>Monitoring Kinerja</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="struktur" onclick="RouterUI.navigate('struktur')">
+          <i class="bi bi-diagram-3-fill"></i> <span>Struktur Tim</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="links" onclick="RouterUI.navigate('links')">
+          <i class="bi bi-link-45deg"></i> <span>Link Aplikasi</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+
+        <div class="nav-label mt-3">MASTER DATA</div>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="pegawai" onclick="RouterUI.navigate('pegawai')">
+          <i class="bi bi-people-fill"></i> <span>Database Pegawai</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="mitra" onclick="RouterUI.navigate('mitra')">
+          <i class="bi bi-person-badge-fill"></i> <span>Database Mitra</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+
+        <div class="nav-label mt-3">ARSIP &amp; ANALITIK</div>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="laporan" onclick="RouterUI.navigate('laporan')">
+          <i class="bi bi-file-earmark-pdf-fill"></i> <span>Upload Laporan</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="statistik_laporan" onclick="RouterUI.navigate('statistik_laporan')">
+          <i class="bi bi-bar-chart-line-fill"></i> <span>Statistik Upload Laporan</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="album" onclick="RouterUI.navigate('album')">
+          <i class="bi bi-images"></i> <span>Album Dokumentasi</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="idcard" onclick="RouterUI.navigate('idcard')">
+          <i class="bi bi-person-vcard-fill"></i> <span>ID Card Petugas</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="smartai" onclick="RouterUI.navigate('smartai')">
+          <i class="bi bi-cpu-fill"></i> <span>Smart Thinking AI</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+        <a href="javascript:void(0)" class="nav-item-link" data-view="audit" onclick="RouterUI.navigate('audit')">
+          <i class="bi bi-clock-history"></i> <span>Log Aktivitas</span>
+          <i class="bi bi-lock-fill ms-auto lock-icon small"></i>
+        </a>
+
+        <div id="nav-admin-section">
+          <div class="nav-label mt-3">PENGATURAN</div>
+          <a href="javascript:void(0)" class="nav-item-link" data-view="pengaturan_menu" onclick="RouterUI.navigate('pengaturan_menu')">
+            <i class="bi bi-sliders"></i> <span>Pengaturan Menu</span>
+          </a>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <small class="text-white-50 d-flex align-items-center gap-1">
+          <span class="dot-online"></span> Drive Kantor 200 GB
+        </small>
+      </div>
+    </aside>
+
+    <div class="main-content">
+      <header class="topbar">
+        <div class="d-flex align-items-center gap-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary d-lg-none" onclick="document.getElementById('app-sidebar').classList.toggle('show')">
+            <i class="bi bi-list"></i>
+          </button>
+          <div>
+            <h6 class="mb-0 fw-bold text-dark" id="topbar-title">Dashboard Statistik Publik</h6>
+            <small class="text-muted d-none d-md-inline" id="topbar-subtitle">Ringkasan agregat kinerja tim tanpa data pribadi</small>
+          </div>
+        </div>
+
+        <div class="d-flex align-items-center gap-2" id="auth-topbar-area">
+          <button type="button" id="btn-top-login" class="btn btn-warning btn-sm fw-semibold text-dark px-3">
+            <i class="bi bi-box-arrow-in-right me-1"></i> Login
+          </button>
+        </div>
+      </header>
+
+      <main class="content-body">
+        <?!= include('view_dashboard'); ?>
+        <?!= include('view_monitoring'); ?>
+        <?!= include('view_struktur'); ?>
+        <?!= include('view_links'); ?>
+        <?!= include('view_pegawai'); ?>
+        <?!= include('view_mitra'); ?>
+        <?!= include('view_audit'); ?>
+        <?!= include('view_laporan'); ?>
+        <?!= include('view_statistik_laporan'); ?>
+        <?!= include('view_album'); ?>
+        <?!= include('view_idcard'); ?>
+        <?!= include('view_smartai'); ?>
+        <?!= include('view_pengaturan_menu'); ?>
+
+        <section id="view-maintenance" class="app-view d-none">
+          <div class="card-clean p-5 text-center mx-auto" style="max-width:560px;">
+            <div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-warning-subtle text-warning mb-3" style="width:68px;height:68px;font-size:2rem;">
+              <i class="bi bi-cone-striped"></i>
+            </div>
+            <h5 class="fw-bold mb-2" id="maint-title">Menu Sedang Dalam Pemeliharaan</h5>
+            <p class="text-secondary mb-4" id="maint-message">Sedang dalam pengembangan/perbaikan.</p>
+            <div class="d-flex justify-content-center gap-2">
+              <button type="button" class="btn btn-outline-secondary btn-sm" onclick="RouterUI.navigate('dashboard')">
+                <i class="bi bi-arrow-left me-1"></i> Kembali ke Dashboard
+              </button>
+              <button type="button" id="btn-maint-bypass" class="btn btn-warning btn-sm fw-semibold d-none" onclick="RouterUI.bypassMaintenance()">
+                <i class="bi bi-tools me-1"></i> Buka (Mode Preview Super Admin)
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal fade" id="globalConfirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+      <div class="modal-content border-0 shadow">
+        <div class="modal-header border-0 pb-0">
+          <h6 class="modal-title fw-bold" id="confirm-modal-title">Konfirmasi</h6>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body small text-secondary" id="confirm-modal-body"></div>
+        <div class="modal-footer border-0 pt-0">
+          <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+          <button type="button" class="btn btn-sm btn-danger" id="confirm-modal-btn">Ya, Lanjutkan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <?!= include('modal_login'); ?>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <?!= include('js_api'); ?>
+  <script>
+    (function ensureCoreReady() {
+      function openModalSafe(mode) {
+        if (typeof AuthUI !== 'undefined' && typeof AuthUI.openLoginModal === 'function') {
+          AuthUI.openLoginModal(mode || 'login');
+          return;
+        }
+        var el = document.getElementById('loginModal');
+        if (!el) return;
+        if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+          bootstrap.Modal.getOrCreateInstance(el).show();
+        } else {
+          el.classList.add('show');
+          el.style.display = 'block';
+        }
+      }
+
+      document.addEventListener('click', function(ev) {
+        var loginBtn = ev.target.closest('#btn-top-login, [data-action="open-login"]');
+        if (loginBtn) {
+          ev.preventDefault();
+          openModalSafe('login');
+        }
+      });
+
+      function initWhenReady() {
+        if (typeof AuthUI !== 'undefined' && typeof AuthUI.renderTopbar === 'function') {
+          AuthUI.renderTopbar();
+        }
+        if (typeof RouterUI !== 'undefined' && typeof RouterUI.navigate === 'function') {
+          RouterUI.navigate('dashboard');
+        } else if (typeof DashboardView !== 'undefined' && typeof DashboardView.load === 'function') {
+          DashboardView.load();
+        }
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initWhenReady);
+      } else {
+        initWhenReady();
+      }
+    })();
+  </script>
+</body>
+</html>

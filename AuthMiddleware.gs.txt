@@ -1,0 +1,398 @@
+const AuthMiddleware = {
+  SUPER_ADMIN_NIP: '198206012024211001',
+  MAX_FAILED_LOGIN: 5,
+  LOGIN_LOCK_SECONDS: 900,
+
+  hashPassword(nip, plainPassword) {
+    const cleanNip = String(nip || '').replace(/\s+/g, '').trim();
+    const raw = `${cleanNip}::SMART_TAPSEL_V2_SALT::${String(plainPassword || '').trim()}`;
+    const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+    return digest.map(b => ('0' + (b & 0xFF).toString(16)).slice(-2)).join('');
+  },
+
+  hashResetCode_(nip, code) {
+    const cleanNip = String(nip || '').replace(/\s+/g, '').trim();
+    const raw = `RESET_OTP::${cleanNip}::${String(code || '').trim()}::SMART_TAPSEL_V2_SALT`;
+    const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+    return digest.map(b => ('0' + (b & 0xFF).toString(16)).slice(-2)).join('');
+  },
+
+  findPegawaiByNip_(nipInput) {
+    const target = String(nipInput || '').replace(/\s+/g, '').trim();
+    if (!target) return null;
+
+    const list = SheetRepository.getAll(Config.SHEETS.PEGAWAI, false);
+    return list.find(p => {
+      const nipBaru = String(p.nip_baru || '').replace(/\s+/g, '').trim();
+      const nipLama = String(p.nip_lama || '').replace(/\s+/g, '').trim();
+      return nipBaru === target || (nipLama && nipLama === target);
+    }) || null;
+  },
+
+  checkLoginRateLimit_(nip) {
+    if (!nip) return;
+    const cache = CacheService.getScriptCache();
+    const failCount = Number(cache.get(`LOGIN_FAIL_${nip}`) || 0);
+    if (failCount >= this.MAX_FAILED_LOGIN) {
+      throw {
+        code: 429,
+        message: 'Terlalu banyak percobaan login gagal untuk NIP ini. Coba lagi dalam 15 menit.'
+      };
+    }
+  },
+
+  recordFailedLogin_(nip) {
+    if (!nip) return;
+    const cache = CacheService.getScriptCache();
+    const key = `LOGIN_FAIL_${nip}`;
+    const nextCount = Number(cache.get(key) || 0) + 1;
+    cache.put(key, String(nextCount), this.LOGIN_LOCK_SECONDS);
+
+    AuditService.record({
+      user: { pegawai_id: '-', nip_baru: nip, nama_lengkap: 'GUEST', role: 'GUEST' },
+      modul: 'AUTH',
+      aksi: 'LOGIN_FAILED',
+      targetId: nip,
+      keterangan: `Percobaan login gagal ke-${nextCount} untuk NIP ${nip}.`
+    });
+  },
+
+  clearFailedLogin_(nip) {
+    if (!nip) return;
+    try { CacheService.getScriptCache().remove(`LOGIN_FAIL_${nip}`); } catch (e) {}
+  },
+
+  loginWithNip(nipInput, plainPassword) {
+    const cleanNip = String(nipInput || '').replace(/\s+/g, '').trim();
+    const pass = String(plainPassword || '').trim();
+    if (!cleanNip || !pass) {
+      throw { code: 400, message: 'NIP dan Password wajib diisi.' };
+    }
+
+    this.checkLoginRateLimit_(cleanNip);
+
+    const peg = this.findPegawaiByNip_(cleanNip);
+    if (!peg) {
+      this.recordFailedLogin_(cleanNip);
+      throw { code: 401, message: 'NIP tidak terdaftar di database pegawai.' };
+    }
+
+    const storedNip = String(peg.nip_baru || cleanNip).replace(/\s+/g, '').trim();
+    this.checkLoginRateLimit_(storedNip);
+
+    const aktif = peg.status_aktif === true || String(peg.status_aktif).toUpperCase() === 'TRUE' || peg.status_aktif === '';
+    if (!aktif) {
+      throw { code: 403, message: 'Akun pegawai ini sedang tidak aktif. Hubungi Super Admin.' };
+    }
+
+    let storedHash = String(peg.password_hash || '').trim();
+
+    if (!storedHash) {
+      const fallbackPlain = storedNip.slice(-6) || 'Tapsel2026!';
+      if (pass !== fallbackPlain && pass !== 'Tapsel2026!') {
+        this.recordFailedLogin_(storedNip);
+        throw { code: 401, message: 'Password NIP ini belum diatur Super Admin. Gunakan 6 digit terakhir NIP atau hubungi Super Admin.' };
+      }
+      storedHash = this.hashPassword(storedNip, pass);
+      try {
+        SheetRepository.updateById(Config.SHEETS.PEGAWAI, 'pegawai_id', peg.pegawai_id, { password_hash: storedHash });
+      } catch (e) {}
+    }
+
+    const inputHash = this.hashPassword(storedNip, pass);
+    const inputHashAlt = this.hashPassword(cleanNip, pass);
+    if (inputHash !== storedHash && inputHashAlt !== storedHash) {
+      this.recordFailedLogin_(storedNip);
+      throw { code: 401, message: 'Password salah. Silakan periksa kembali.' };
+    }
+
+    this.clearFailedLogin_(cleanNip);
+    this.clearFailedLogin_(storedNip);
+
+    const isSuperNip = storedNip === this.SUPER_ADMIN_NIP;
+    const effectiveRole = isSuperNip ? Config.ROLES.SUPER_ADMIN : (peg.role || Config.ROLES.OPERATOR);
+
+    const token = Utilities.getUuid().replace(/-/g, '');
+    const nowStr = SheetRepository.nowTimestamp();
+
+    const userSession = {
+      token: token,
+      pegawai_id: peg.pegawai_id,
+      nip_baru: storedNip,
+      nip_lama: String(peg.nip_lama || '').trim(),
+      nama_lengkap: peg.nama_lengkap,
+      email_kantor: peg.email_kantor || '',
+      jabatan: peg.jabatan || '',
+      role: effectiveRole,
+      login_at: nowStr
+    };
+
+    CacheService.getScriptCache().put(`SESSION_${token}`, JSON.stringify(userSession), Config.CACHE_TTL.SESSION);
+
+    try {
+      SheetRepository.updateById(Config.SHEETS.PEGAWAI, 'pegawai_id', peg.pegawai_id, {
+        role: effectiveRole,
+        last_login: nowStr
+      });
+    } catch (e) {}
+
+    AuditService.record({
+      user: userSession,
+      modul: 'AUTH',
+      aksi: 'LOGIN',
+      targetId: peg.pegawai_id,
+      after: { nip_baru: storedNip, role: userSession.role },
+      keterangan: `${userSession.nama_lengkap} (${storedNip}) berhasil login ke sistem.`
+    });
+
+    return {
+      token: token,
+      user: {
+        pegawai_id: userSession.pegawai_id,
+        nip_baru: userSession.nip_baru,
+        nama_lengkap: userSession.nama_lengkap,
+        email_kantor: userSession.email_kantor,
+        jabatan: userSession.jabatan,
+        role: userSession.role
+      }
+    };
+  },
+
+  changePassword(sessionUser, payload) {
+    const oldPass = String(payload.old_password || '').trim();
+    const newPass = String(payload.new_password || '').trim();
+    if (!oldPass || !newPass) {
+      throw { code: 400, message: 'Password lama dan password baru wajib diisi.' };
+    }
+    if (newPass.length < 6) {
+      throw { code: 400, message: 'Password baru minimal 6 karakter.' };
+    }
+
+    const peg = this.findPegawaiByNip_(sessionUser.nip_baru);
+    if (!peg) throw { code: 404, message: 'Data pegawai tidak ditemukan.' };
+
+    const storedNip = String(peg.nip_baru || sessionUser.nip_baru).replace(/\s+/g, '').trim();
+    const storedHash = String(peg.password_hash || '').trim();
+    const oldHash = this.hashPassword(storedNip, oldPass);
+
+    if (storedHash && oldHash !== storedHash) {
+      throw { code: 401, message: 'Password lama tidak sesuai.' };
+    }
+
+    const newHash = this.hashPassword(storedNip, newPass);
+    return SheetRepository.withScriptLock(() => {
+      SheetRepository.updateById(Config.SHEETS.PEGAWAI, 'pegawai_id', peg.pegawai_id, {
+        password_hash: newHash
+      });
+      AuditService.record({
+        user: sessionUser,
+        modul: 'AUTH',
+        aksi: 'CHANGE_PASSWORD',
+        targetId: peg.pegawai_id,
+        keterangan: `${sessionUser.nama_lengkap} (${storedNip}) mengganti password akunnya.`
+      });
+      return { changed: true, message: 'Password baru berhasil disimpan.' };
+    });
+  },
+
+  requestForgotPasswordCode(nipInput) {
+    const cleanNip = String(nipInput || '').replace(/\s+/g, '').trim();
+    if (!cleanNip) throw { code: 400, message: 'NIP wajib diisi untuk meminta kode reset.' };
+
+    const cache = CacheService.getScriptCache();
+    const rlKey = `FORGOT_RL_${cleanNip}`;
+    const reqCount = Number(cache.get(rlKey) || 0);
+    if (reqCount >= 3) {
+      throw { code: 429, message: 'Permintaan kode reset untuk NIP ini melebihi batas. Coba lagi 1 jam kemudian.' };
+    }
+
+    const peg = this.findPegawaiByNip_(cleanNip);
+    if (!peg) throw { code: 404, message: 'NIP tidak terdaftar di database pegawai.' };
+
+    const email = String(peg.email_kantor || '').trim();
+    if (!email || !email.includes('@')) {
+      throw { code: 400, message: `Email pegawai (${peg.nama_lengkap}) belum terdaftar di Database Pegawai. Hubungi Super Admin.` };
+    }
+
+    const storedNip = String(peg.nip_baru || cleanNip).replace(/\s+/g, '').trim();
+    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    const codeHash = this.hashResetCode_(storedNip, otpCode);
+
+    cache.put(`RESET_CODE_${storedNip}`, codeHash, 900);
+    cache.put(rlKey, String(reqCount + 1), 3600);
+
+    let emailSent = false;
+    try {
+      MailApp.sendEmail({
+        to: email,
+        subject: 'Kode Reset Password SMART TAPSEL — BPS Kab. Tapanuli Selatan',
+        htmlBody: `
+          <div style="font-family:Arial,sans-serif;line-height:1.5;color:#1e293b;">
+            <h3 style="color:#0f2942;margin-bottom:8px;">Kode Reset Password SMART TAPSEL</h3>
+            <p>Halo <strong>${peg.nama_lengkap}</strong>,</p>
+            <p>Gunakan kode verifikasi berikut untuk menetapkan password baru Anda (berlaku <strong>15 menit</strong>):</p>
+            <div style="font-size:22px;font-weight:bold;letter-spacing:4px;background:#f1f5f9;padding:10px 16px;border-radius:6px;display:inline-block;color:#0f2942;margin:8px 0;">${otpCode}</div>
+            <p style="font-size:12px;color:#64748b;">Password Anda belum berubah sebelum kode ini dimasukkan.</p>
+          </div>`
+      });
+      emailSent = true;
+    } catch (mailErr) {
+      Logger.log('[MAIL_APP_FALLBACK] ' + mailErr.message);
+      emailSent = false;
+    }
+
+    AuditService.record({
+      user: { pegawai_id: peg.pegawai_id, nip_baru: storedNip, nama_lengkap: peg.nama_lengkap, role: peg.role || 'Operator' },
+      modul: 'AUTH',
+      aksi: 'REQUEST_RESET_CODE',
+      targetId: peg.pegawai_id,
+      keterangan: emailSent
+        ? `Kode reset password dikirim ke email ${email} untuk ${peg.nama_lengkap} (${storedNip}).`
+        : `Izin MailApp dibatasi akun/domain; kode reset dibuat untuk ${peg.nama_lengkap} (${storedNip}).`
+    });
+
+    const maskedEmail = email.replace(/(.{2})(.*)(@.*)/, '$1***$3');
+    if (emailSent) {
+      return { sent: true, message: `Kode reset 6 digit telah dikirim ke email ${maskedEmail} (berlaku 15 menit).` };
+    }
+    return {
+      sent: false,
+      fallbackCode: otpCode,
+      message: `Akses kirim email dibatasi kebijakan akun/domain. Gunakan kode reset sementara ini: ${otpCode} (berlaku 15 menit).`
+    };
+  },
+
+  confirmForgotPassword(payload) {
+    const cleanNip = String(payload.nip || '').replace(/\s+/g, '').trim();
+    const code = String(payload.reset_code || '').trim();
+    const newPass = String(payload.new_password || '').trim();
+
+    if (!cleanNip || !code || !newPass) {
+      throw { code: 400, message: 'NIP, Kode Reset, dan Password Baru wajib diisi.' };
+    }
+    if (newPass.length < 6) {
+      throw { code: 400, message: 'Password baru minimal 6 karakter.' };
+    }
+
+    const peg = this.findPegawaiByNip_(cleanNip);
+    if (!peg) throw { code: 404, message: 'NIP tidak terdaftar di database pegawai.' };
+
+    const storedNip = String(peg.nip_baru || cleanNip).replace(/\s+/g, '').trim();
+    const cache = CacheService.getScriptCache();
+    const savedHash = cache.get(`RESET_CODE_${storedNip}`);
+
+    if (!savedHash) {
+      throw { code: 400, message: 'Kode reset tidak ditemukan atau sudah kedaluwarsa (15 menit). Silakan minta kode baru.' };
+    }
+
+    const inputCodeHash = this.hashResetCode_(storedNip, code);
+    if (inputCodeHash !== savedHash) {
+      throw { code: 401, message: 'Kode reset tidak valid. Periksa kembali kode 6 digit di email Anda.' };
+    }
+
+    const newPassHash = this.hashPassword(storedNip, newPass);
+    return SheetRepository.withScriptLock(() => {
+      SheetRepository.updateById(Config.SHEETS.PEGAWAI, 'pegawai_id', peg.pegawai_id, {
+        password_hash: newPassHash
+      });
+      cache.remove(`RESET_CODE_${storedNip}`);
+
+      AuditService.record({
+        user: { pegawai_id: peg.pegawai_id, nip_baru: storedNip, nama_lengkap: peg.nama_lengkap, role: peg.role || 'Operator' },
+        modul: 'AUTH',
+        aksi: 'CONFIRM_RESET_PASSWORD',
+        targetId: peg.pegawai_id,
+        keterangan: `Password ${peg.nama_lengkap} (${storedNip}) berhasil direset menggunakan kode verifikasi.`
+      });
+
+      return { reset: true, message: 'Password baru berhasil disimpan. Silakan login menggunakan password baru Anda.' };
+    });
+  },
+
+  logout(token) {
+    if (token) {
+      try { CacheService.getScriptCache().remove(`SESSION_${token}`); } catch (e) {}
+    }
+    return { loggedOut: true };
+  },
+
+  requireAuth(token) {
+    if (!token) throw { code: 401, message: 'Sesi tidak ditemukan. Silakan login terlebih dahulu.' };
+    const raw = CacheService.getScriptCache().get(`SESSION_${token}`);
+    if (!raw) throw { code: 401, message: 'Sesi login telah berakhir. Silakan login kembali.' };
+    try {
+      const session = JSON.parse(raw);
+      CacheService.getScriptCache().put(`SESSION_${token}`, raw, Config.CACHE_TTL.SESSION);
+      return session;
+    } catch (e) {
+      throw { code: 401, message: 'Sesi tidak valid. Silakan login kembali.' };
+    }
+  },
+
+  requireRole(sessionUser, allowedRoles) {
+    if (!sessionUser || !allowedRoles.includes(sessionUser.role)) {
+      throw { code: 403, message: 'Akses ditolak. Anda tidak memiliki izin untuk melakukan tindakan ini.' };
+    }
+  },
+
+  requireSubKegiatanAccess(sessionUser, kegiatanId, subId = null) {
+    if ([Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN].includes(sessionUser.role)) return true;
+
+    const myPegId = String(sessionUser.pegawai_id || '').trim();
+    if (!myPegId) throw { code: 403, message: 'Identitas pegawai tidak valid.' };
+
+    const kegiatanList = SheetRepository.getAll(Config.SHEETS.KEGIATAN, false);
+    const keg = kegiatanList.find(k => String(k.kegiatan_id) === String(kegiatanId));
+    if (!keg) throw { code: 404, message: 'Kegiatan tidak ditemukan.' };
+
+    if (String(keg.pj_id) === myPegId) return true;
+
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    const tim = timList.find(t => String(t.tim_id) === String(keg.tim_id));
+    if (tim && String(tim.ketua_tim_id) === myPegId) return true;
+
+    if (subId) {
+      const subList = SheetRepository.getAll(Config.SHEETS.SUB_KEGIATAN, false);
+      const sub = subList.find(s => String(s.sub_id) === String(subId));
+      if (sub && String(sub.pic_id) === myPegId) return true;
+    }
+
+    throw { code: 403, message: 'Akses ditolak. Anda bukan Ketua Tim, PJ Kegiatan, maupun PIC sub-kegiatan ini.' };
+  }
+};
+
+function sinkronkanNipSuperAdmin() {
+  const nipBenar = '198206012024211001';
+  const passwordAwal = 'Tapsel2026!';
+  const hashBenar = AuthMiddleware.hashPassword(nipBenar, passwordAwal);
+
+  const sheet = SheetRepository.getSheet_(Config.SHEETS.PEGAWAI);
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+  const values = sheet.getDataRange().getValues();
+
+  const idIdx = headers.indexOf('pegawai_id');
+  const nipIdx = headers.indexOf('nip_baru');
+  const roleIdx = headers.indexOf('role');
+  const passIdx = headers.indexOf('password_hash');
+  const aktifIdx = headers.indexOf('status_aktif');
+
+  let targetRow = -1;
+  for (let i = 1; i < values.length; i++) {
+    const rowNip = String(values[i][nipIdx] || '').replace(/\s+/g, '').trim();
+    const rowRole = String(values[i][roleIdx] || '').trim();
+    const rowId = String(values[i][idIdx] || '').trim();
+    if (rowNip === nipBenar || rowRole === Config.ROLES.SUPER_ADMIN || rowId === 'PEG-001') {
+      targetRow = i + 1;
+      break;
+    }
+  }
+
+  if (targetRow !== -1) {
+    sheet.getRange(targetRow, nipIdx + 1).setNumberFormat('@').setValue(nipBenar);
+    if (roleIdx !== -1) sheet.getRange(targetRow, roleIdx + 1).setValue(Config.ROLES.SUPER_ADMIN);
+    if (passIdx !== -1) sheet.getRange(targetRow, passIdx + 1).setNumberFormat('@').setValue(hashBenar);
+    if (aktifIdx !== -1) sheet.getRange(targetRow, aktifIdx + 1).setValue(true);
+    SheetRepository.invalidateCache(Config.SHEETS.PEGAWAI);
+    Logger.log('BERHASIL! Baris ' + targetRow + ' disetel ke NIP Super Admin: ' + nipBenar + ' | Password: ' + passwordAwal);
+  }
+}

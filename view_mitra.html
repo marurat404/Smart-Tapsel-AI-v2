@@ -1,0 +1,356 @@
+<section id="view-mitra" class="app-view d-none">
+  <div class="card-clean p-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div class="d-flex flex-wrap gap-2">
+        <input type="text" id="mtr-search" class="form-control form-control-sm" style="width:210px;" placeholder="Cari nama / kec / desa..." oninput="MitraView.renderTable()">
+        <input type="text" id="mtr-search-kegiatan" class="form-control form-control-sm" style="width:220px;" placeholder="Cari nama kegiatan diikuti..." oninput="MitraView.renderTable()">
+        <select id="mtr-filter-bintang" class="form-select form-select-sm" style="width:130px;" onchange="MitraView.renderTable()">
+          <option value="">Semua Bintang</option>
+          <option value="5">★★★★★ (5)</option><option value="4">★★★★ (4)</option><option value="3">★★★ (3)</option><option value="2">★★ (2)</option><option value="1">★ (1)</option>
+        </select>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-outline-dark btn-sm" onclick="RouterUI.navigate('idcard')">
+          <i class="bi bi-person-vcard me-1"></i> Cetak Kartu Petugas
+        </button>
+        <button id="btn-mtr-wilayah" class="btn btn-outline-info btn-sm d-none" onclick="MitraView.openWilayahModal()"><i class="bi bi-geo-alt me-1"></i> Kelola Kec/Desa</button>
+        <button id="btn-mtr-tpl" class="btn btn-outline-secondary btn-sm d-none" onclick="MitraView.downloadTemplate()"><i class="bi bi-download me-1"></i> Template</button>
+        <input type="file" id="mtr-import-file" class="d-none" accept=".xlsx,.xls,.csv" onchange="MitraView.handleImport(event)">
+        <button id="btn-mtr-import" class="btn btn-outline-primary btn-sm d-none" onclick="document.getElementById('mtr-import-file').click()"><i class="bi bi-upload me-1"></i> Import</button>
+        <button class="btn btn-outline-success btn-sm" onclick="MitraView.exportExcel()"><i class="bi bi-file-earmark-excel me-1"></i> Excel</button>
+        <button class="btn btn-outline-danger btn-sm" onclick="MitraView.exportPdf()"><i class="bi bi-file-earmark-pdf me-1"></i> PDF</button>
+        <button id="btn-mtr-add" class="btn btn-primary btn-sm d-none" onclick="MitraView.openModal()"><i class="bi bi-person-plus me-1"></i> Tambah Mitra</button>
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-hover table-compact mb-0">
+        <thead>
+          <tr>
+            <th>Foto</th><th>ID &amp; Nama Mitra</th><th>Bintang</th><th>Kecamatan / Desa</th>
+            <th>Kontak</th><th>Bank &amp; Rekening</th><th>Kegiatan Diikuti</th><th>Catatan &amp; Keterangan Update</th><th class="text-end">Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="mtr-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- Modal Tambah/Edit Mitra -->
+<div class="modal fade" id="mitraModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold" id="mtr-modal-title">Data Mitra Statistik</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="hidden" id="mtr-id">
+        <input type="hidden" id="mtr-foto-id">
+        <div class="row g-2">
+          <div class="col-md-8"><label class="form-label small fw-semibold">Nama Mitra *</label><input type="text" id="mtr-nama" class="form-control form-control-sm mtr-admin-field"></div>
+          <div class="col-md-4"><label class="form-label small fw-semibold">Penilaian (Bintang 1–5)</label><select id="mtr-bintang" class="form-select form-select-sm"><option value="5">★★★★★ (5)</option><option value="4">★★★★ (4)</option><option value="3">★★★ (3)</option><option value="2">★★ (2)</option><option value="1">★ (1)</option></select></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Kecamatan Asal</label><select id="mtr-kec" class="form-select form-select-sm mtr-admin-field" onchange="MitraView.onKecChange()"></select></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Desa / Kelurahan Asal</label><select id="mtr-desa" class="form-select form-select-sm mtr-admin-field"></select></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">No HP</label><input type="text" id="mtr-hp" class="form-control form-control-sm mtr-admin-field"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Email</label><input type="email" id="mtr-email" class="form-control form-control-sm mtr-admin-field"></div>
+          <div class="col-md-4"><label class="form-label small fw-semibold">Nama Bank</label><input type="text" id="mtr-bank" class="form-control form-control-sm mtr-admin-field"></div>
+          <div class="col-md-8"><label class="form-label small fw-semibold">No Rekening</label><input type="text" id="mtr-rek" class="form-control form-control-sm mtr-admin-field"></div>
+          <div class="col-md-7"><label class="form-label small fw-semibold">Catatan Petugas</label><input type="text" id="mtr-catatan" class="form-control form-control-sm"></div>
+          <div class="col-md-5"><label class="form-label small fw-semibold">Upload Foto Mitra (Bisa oleh User)</label><input type="file" id="mtr-foto-file" class="form-control form-control-sm" accept="image/jpeg,image/png,image/webp"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-sm btn-primary" onclick="MitraView.save()">Simpan</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Kelola Wilayah Kecamatan & Desa -->
+<div class="modal fade" id="wilayahModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold">Database Wilayah (Kecamatan &amp; Desa)</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="d-flex flex-wrap justify-content-between gap-2 mb-3">
+          <div class="small text-muted">Tambahkan Kecamatan &amp; Desa satuan atau impor via Excel/CSV.</div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-xs btn-outline-secondary py-0 px-2 small" onclick="MitraView.downloadWilayahTemplate()"><i class="bi bi-download"></i> Template Wilayah</button>
+            <input type="file" id="wil-import-file" class="d-none" accept=".xlsx,.xls,.csv" onchange="MitraView.importWilayah(event)">
+            <button class="btn btn-xs btn-outline-primary py-0 px-2 small" onclick="document.getElementById('wil-import-file').click()"><i class="bi bi-upload"></i> Import Excel</button>
+          </div>
+        </div>
+        <div class="row g-2 align-items-end mb-3 pb-3 border-bottom">
+          <div class="col-md-5"><label class="form-label small fw-semibold">Nama Kecamatan</label><input type="text" id="wil-kec" class="form-control form-control-sm" placeholder="Contoh: Sipirok"></div>
+          <div class="col-md-5"><label class="form-label small fw-semibold">Nama Desa / Kelurahan</label><input type="text" id="wil-desa" class="form-control form-control-sm" placeholder="Contoh: Pasar Sipirok"></div>
+          <div class="col-md-2"><button class="btn btn-primary btn-sm w-100" onclick="MitraView.saveWilayah()"><i class="bi bi-plus-lg"></i> Tambah</button></div>
+        </div>
+        <div class="table-responsive" style="max-height:280px;">
+          <table class="table table-sm table-hover table-compact mb-0">
+            <thead><tr><th>Kecamatan</th><th>Desa / Kelurahan</th><th class="text-end">Hapus</th></tr></thead>
+            <tbody id="wil-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const MitraView = {
+    data: { isAdmin: false, mitra: [] },
+    wilayah: [],
+
+    async load() {
+      try {
+        const [mRes, wRes] = await Promise.all([
+          ApiClient.call('MASTER_MITRA_LIST', {}, true, 'Memuat Database Mitra & Wilayah...'),
+          ApiClient.call('MASTER_WILAYAH_LIST', {}, false)
+        ]);
+        this.data = mRes;
+        this.wilayah = (wRes && wRes.wilayah) || [];
+
+        const isAdmin = Boolean(this.data.isAdmin);
+        document.getElementById('btn-mtr-add').classList.toggle('d-none', !isAdmin);
+        document.getElementById('btn-mtr-import').classList.toggle('d-none', !isAdmin);
+        document.getElementById('btn-mtr-tpl').classList.toggle('d-none', !isAdmin);
+        document.getElementById('btn-mtr-wilayah').classList.toggle('d-none', !isAdmin);
+        this.renderTable();
+      } catch (e) {}
+    },
+
+    renderTable() {
+      const q = (document.getElementById('mtr-search').value || '').toLowerCase();
+      const qKeg = (document.getElementById('mtr-search-kegiatan').value || '').toLowerCase();
+      const b = document.getElementById('mtr-filter-bintang').value;
+
+      const rows = (this.data.mitra || []).filter(m => {
+        const mq = !q || `${m.nama_mitra} ${m.mitra_id} ${m.kecamatan_asal} ${m.desa_asal}`.toLowerCase().includes(q);
+        const mkeg = !qKeg || String(m.kegiatan_diikuti || '').toLowerCase().includes(qKeg);
+        const mb = !b || String(m.bintang) === String(b);
+        return mq && mkeg && mb;
+      });
+
+      const tbody = document.getElementById('mtr-tbody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-3">Tidak ada data mitra sesuai filter.</td></tr>';
+        return;
+      }
+
+      const isAdmin = Boolean(this.data.isAdmin);
+      tbody.innerHTML = rows.map(m => `
+        <tr>
+          <td>${UI.avatar(m.foto_file_id, m.nama_mitra)}</td>
+          <td><div class="fw-semibold">${UI.esc(m.nama_mitra)}</div><small class="text-muted">${UI.esc(m.mitra_id)}</small></td>
+          <td class="text-nowrap">${UI.renderStars(m.bintang)}</td>
+          <td class="small"><div>${UI.esc(m.kecamatan_asal || '-')}</div><div class="text-muted">${UI.esc(m.desa_asal || '-')}</div></td>
+          <td class="small"><div>${UI.esc(m.no_hp || '-')}</div><div class="text-muted">${UI.esc(m.email || '-')}</div></td>
+          <td class="small"><div>${UI.esc(m.nama_bank || '-')}</div><div class="text-muted">${UI.esc(m.no_rekening || '-')}</div></td>
+          <td class="small" style="max-width:190px;">${UI.esc(m.kegiatan_diikuti)}</td>
+          <td class="small" style="max-width:210px;">
+            <div>${UI.esc(m.catatan_petugas || '-')}</div>
+            ${m.keterangan_update ? `<div class="text-primary" style="font-size:0.7rem;">${UI.esc(m.keterangan_update)}</div>` : ''}
+          </td>
+          <td class="text-end text-nowrap">
+            <button class="btn btn-sm btn-outline-warning py-0 px-2" onclick="MitraView.openModal('${UI.esc(m.mitra_id)}')" title="${isAdmin ? 'Edit Mitra' : 'Update Bintang, Catatan & Foto'}"><i class="bi bi-pencil"></i></button>
+            ${isAdmin ? `<button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="MitraView.del('${UI.esc(m.mitra_id)}')" title="Hapus Mitra"><i class="bi bi-trash"></i></button>` : ''}
+          </td>
+        </tr>`).join('');
+    },
+
+    populateKecSelect(selectedKec = '', selectedDesa = '') {
+      const kecList = Array.from(new Set(this.wilayah.map(w => w.nama_kecamatan))).sort();
+      if (selectedKec && !kecList.includes(selectedKec)) kecList.unshift(selectedKec);
+      const sel = document.getElementById('mtr-kec');
+      sel.innerHTML = '<option value="">-- Pilih Kecamatan --</option>' +
+        kecList.map(k => `<option value="${UI.esc(k)}">${UI.esc(k)}</option>`).join('');
+      sel.value = selectedKec || '';
+      this.onKecChange(selectedDesa);
+    },
+
+    onKecChange(selectedDesa = '') {
+      const kec = document.getElementById('mtr-kec').value;
+      const desaList = this.wilayah.filter(w => w.nama_kecamatan === kec).map(w => w.nama_desa).sort();
+      if (selectedDesa && !desaList.includes(selectedDesa)) desaList.unshift(selectedDesa);
+      const sel = document.getElementById('mtr-desa');
+      sel.innerHTML = '<option value="">-- Pilih Desa / Kelurahan --</option>' +
+        desaList.map(d => `<option value="${UI.esc(d)}">${UI.esc(d)}</option>`).join('');
+      if (selectedDesa) sel.value = selectedDesa;
+    },
+
+    openModal(id = null) {
+      const isAdmin = Boolean(this.data.isAdmin);
+      const ex = id ? this.data.mitra.find(m => m.mitra_id === id) : null;
+      document.getElementById('mtr-modal-title').textContent = ex
+        ? (isAdmin ? 'Edit Data Mitra' : 'Update Bintang, Catatan & Foto Mitra')
+        : 'Tambah Mitra Baru';
+
+      document.getElementById('mtr-id').value = ex ? ex.mitra_id : '';
+      document.getElementById('mtr-foto-id').value = ex ? (ex.foto_file_id || '') : '';
+      document.getElementById('mtr-nama').value = ex ? ex.nama_mitra : '';
+      document.getElementById('mtr-bintang').value = ex ? ex.bintang : 4;
+      document.getElementById('mtr-hp').value = ex ? ex.no_hp : '';
+      document.getElementById('mtr-email').value = ex ? ex.email : '';
+      document.getElementById('mtr-bank').value = ex ? ex.nama_bank : '';
+      document.getElementById('mtr-rek').value = ex ? ex.no_rekening : '';
+      document.getElementById('mtr-catatan').value = ex ? ex.catatan_petugas : '';
+      document.getElementById('mtr-foto-file').value = '';
+      this.populateKecSelect(ex ? ex.kecamatan_asal : '', ex ? ex.desa_asal : '');
+
+      // Role user hanya boleh mengubah bintang, catatan, dan foto mitra
+      document.querySelectorAll('.mtr-admin-field').forEach(el => {
+        el.disabled = !isAdmin;
+      });
+
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('mitraModal')).show();
+    },
+
+    async save() {
+      const payload = {
+        mitra_id: document.getElementById('mtr-id').value || null,
+        foto_file_id: document.getElementById('mtr-foto-id').value,
+        nama_mitra: document.getElementById('mtr-nama').value.trim(),
+        bintang: document.getElementById('mtr-bintang').value,
+        kecamatan_asal: document.getElementById('mtr-kec').value,
+        desa_asal: document.getElementById('mtr-desa').value,
+        no_hp: document.getElementById('mtr-hp').value.trim(),
+        email: document.getElementById('mtr-email').value.trim(),
+        nama_bank: document.getElementById('mtr-bank').value.trim(),
+        no_rekening: document.getElementById('mtr-rek').value.trim(),
+        catatan_petugas: document.getElementById('mtr-catatan').value.trim()
+      };
+      if (this.data.isAdmin && !payload.nama_mitra) return UI.toast('Nama mitra wajib diisi.', 'warning');
+
+      const file = document.getElementById('mtr-foto-file').files[0];
+      if (file) {
+        const comp = await UI.compressImage(file, 600, 0.8);
+        payload.foto_base64 = comp.base64;
+        payload.foto_mime = comp.mimeType;
+      }
+
+      try {
+        await ApiClient.call('MASTER_MITRA_SAVE', payload, true, 'Menyimpan data mitra...');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('mitraModal')).hide();
+        UI.toast('Data mitra tersimpan.', 'success');
+        this.load();
+      } catch (e) {}
+    },
+
+    del(id) {
+      UI.confirm('Hapus Mitra', 'Hapus mitra ini dari database?', async () => {
+        try { await ApiClient.call('MASTER_MITRA_DELETE', { mitra_id: id }, true); UI.toast('Mitra dihapus.', 'success'); this.load(); } catch (e) {}
+      });
+    },
+
+    openWilayahModal() {
+      this.renderWilayahTable();
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('wilayahModal')).show();
+    },
+
+    renderWilayahTable() {
+      const tbody = document.getElementById('wil-tbody');
+      tbody.innerHTML = this.wilayah.length ? this.wilayah.map(w => `
+        <tr>
+          <td class="fw-semibold">${UI.esc(w.nama_kecamatan)}</td>
+          <td>${UI.esc(w.nama_desa)}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="MitraView.deleteWilayah('${UI.esc(w.wilayah_id)}')"><i class="bi bi-trash"></i></button></td>
+        </tr>`).join('') : '<tr><td colspan="3" class="text-center text-muted py-3">Belum ada data wilayah.</td></tr>';
+    },
+
+    async saveWilayah() {
+      const kec = document.getElementById('wil-kec').value.trim();
+      const desa = document.getElementById('wil-desa').value.trim();
+      if (!kec || !desa) return UI.toast('Kecamatan dan Desa wajib diisi.', 'warning');
+      try {
+        await ApiClient.call('MASTER_WILAYAH_SAVE', { nama_kecamatan: kec, nama_desa: desa }, true);
+        document.getElementById('wil-desa').value = '';
+        const wRes = await ApiClient.call('MASTER_WILAYAH_LIST', {}, false);
+        this.wilayah = wRes.wilayah || [];
+        this.renderWilayahTable();
+        UI.toast('Wilayah ditambahkan.', 'success');
+      } catch (e) {}
+    },
+
+    async deleteWilayah(id) {
+      try {
+        await ApiClient.call('MASTER_WILAYAH_DELETE', { wilayah_id: id }, true);
+        const wRes = await ApiClient.call('MASTER_WILAYAH_LIST', {}, false);
+        this.wilayah = wRes.wilayah || [];
+        this.renderWilayahTable();
+      } catch (e) {}
+    },
+
+    downloadWilayahTemplate() {
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([
+        { KODE_KEC: '1203050', KECAMATAN: 'Sipirok', KODE_DESA: '1203050002', DESA: 'Bunga Bondar' }
+      ]), 'Template_Wilayah');
+      XLSX.writeFile(wb, 'Template_Kecamatan_Desa.xlsx');
+    },
+
+    importWilayah(e) {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const wb = XLSX.read(evt.target.result, { type: 'array' });
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false });
+          const res = await ApiClient.call('MASTER_WILAYAH_IMPORT', { rows }, true, `Mengimpor ${rows.length} wilayah...`);
+          UI.toast(`Import wilayah selesai: ${res.inserted} masuk, ${res.skipped} dilewati.`, 'success');
+          const wRes = await ApiClient.call('MASTER_WILAYAH_LIST', {}, false);
+          this.wilayah = wRes.wilayah || [];
+          this.renderWilayahTable();
+        } catch (err) { UI.toast('Gagal membaca file Excel/CSV.', 'danger'); }
+      };
+      reader.readAsArrayBuffer(file);
+    },
+
+    downloadTemplate() {
+      const sample = [{
+        ID_MITRA: 'MTR-2026-001', NAMA_MITRA: 'Contoh Nama Mitra', BINTANG: 4,
+        NO_HP: '081300001234', EMAIL: 'mitra@gmail.com', NAMA_BANK: 'BRI', NO_REKENING: '0011223344',
+        KECAMATAN_ASAL: 'Sipirok', DESA_ASAL: 'Pasar Sipirok', CATATAN_PETUGAS: 'Rajin dan teliti'
+      }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sample), 'Template_Mitra');
+      XLSX.writeFile(wb, 'Template_Import_Mitra_SmartTapsel.xlsx');
+    },
+
+    handleImport(e) {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const wb = XLSX.read(evt.target.result, { type: 'array' });
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false });
+          const res = await ApiClient.call('MASTER_MITRA_IMPORT', { rows }, true, `Mengimpor ${rows.length} baris mitra...`);
+          UI.toast(`Import selesai: ${res.inserted} masuk, ${res.skipped} dilewati.`, 'success');
+          this.load();
+        } catch (err) { UI.toast('Gagal membaca file Excel/CSV.', 'danger'); }
+      };
+      reader.readAsArrayBuffer(file);
+    },
+
+    exportExcel() {
+      const rows = this.data.mitra.map(m => ({
+        ID_MITRA: m.mitra_id, NAMA_MITRA: m.nama_mitra, BINTANG: m.bintang, NO_HP: m.no_hp, EMAIL: m.email,
+        NAMA_BANK: m.nama_bank, NO_REKENING: m.no_rekening, KECAMATAN_ASAL: m.kecamatan_asal,
+        DESA_ASAL: m.desa_asal, KEGIATAN_DIIKUTI: m.kegiatan_diikuti, CATATAN_PETUGAS: m.catatan_petugas,
+        KETERANGAN_UPDATE: m.keterangan_update || ''
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Database_Mitra');
+      XLSX.writeFile(wb, 'Database_Mitra_BPS_Tapsel.xlsx');
+    },
+
+    exportPdf() {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape' });
+      doc.setFontSize(12); doc.text('DATABASE MITRA STATISTIK — BPS KABUPATEN TAPANULI SELATAN', 14, 14);
+      doc.autoTable({ startY: 20, head: [['ID', 'Nama Mitra', 'Bintang', 'Kecamatan / Desa', 'No HP', 'Bank / Rek', 'Kegiatan Diikuti']], body: this.data.mitra.map(m => [m.mitra_id, m.nama_mitra, `${m.bintang}/5`, `${m.kecamatan_asal} / ${m.desa_asal}`, m.no_hp, `${m.nama_bank} ${m.no_rekening}`, m.kegiatan_diikuti]), styles: { fontSize: 7.5 }, headStyles: { fillColor: [15, 41, 66] } });
+      doc.save('Database_Mitra_BPS_Tapsel.pdf');
+    }
+  };
+</script>

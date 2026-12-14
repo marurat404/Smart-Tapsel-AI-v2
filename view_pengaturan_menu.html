@@ -1,0 +1,90 @@
+<section id="view-pengaturan_menu" class="app-view d-none">
+  <div class="card-clean p-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div>
+        <h6 class="fw-bold mb-0"><i class="bi bi-sliders text-primary me-1"></i> Pengaturan Status Maintenance Menu</h6>
+        <small class="text-muted">Centang menu yang sedang diperbaiki/dikembangkan. Pengguna tidak akan bisa melihat isi menu dan hanya melihat pesan maintenance.</small>
+      </div>
+      <button class="btn btn-primary btn-sm fw-semibold" onclick="MenuConfigView.saveAll()">
+        <i class="bi bi-save me-1"></i> Simpan Pengaturan
+      </button>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-hover table-compact mb-0">
+        <thead>
+          <tr>
+            <th>Menu</th>
+            <th style="width:180px;">Sedang Maintenance</th>
+            <th>Teks / Pesan Maintenance yang Ditampilkan</th>
+            <th>Update Terakhir</th>
+          </tr>
+        </thead>
+        <tbody id="mcfg-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<script>
+  const MenuConfigView = {
+    menus: [],
+
+    async load() {
+      try {
+        const res = await ApiClient.call('MASTER_MENU_LIST', {}, true, 'Memuat Pengaturan Menu...');
+        this.menus = res.menus || [];
+        this.render();
+      } catch (e) {}
+    },
+
+    render() {
+      const tbody = document.getElementById('mcfg-tbody');
+      tbody.innerHTML = this.menus.map(m => `
+        <tr>
+          <td>
+            <div class="fw-semibold">${UI.esc(m.nama_menu)}</div>
+            <small class="text-muted">key: ${UI.esc(m.menu_key)}</small>
+          </td>
+          <td>
+            <div class="form-check form-switch">
+              <input class="form-check-input mcfg-cb" type="checkbox" data-key="${UI.esc(m.menu_key)}" id="mcfg-${UI.esc(m.menu_key)}" ${m.is_maintenance ? 'checked' : ''}>
+              <label class="form-check-label small fw-semibold ${m.is_maintenance ? 'text-danger' : 'text-success'}" for="mcfg-${UI.esc(m.menu_key)}">
+                ${m.is_maintenance ? 'Maintenance' : 'Aktif'}
+              </label>
+            </div>
+          </td>
+          <td>
+            <input type="text" class="form-control form-control-sm mcfg-msg" data-key="${UI.esc(m.menu_key)}" value="${UI.esc(m.pesan_maintenance || '')}" placeholder="Teks pemberitahuan maintenance...">
+          </td>
+          <td class="small text-muted text-nowrap">${UI.esc(m.updated_at || '-')}</td>
+        </tr>`).join('');
+
+      document.querySelectorAll('.mcfg-cb').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const lbl = cb.nextElementSibling;
+          lbl.textContent = cb.checked ? 'Maintenance' : 'Aktif';
+          lbl.className = `form-check-label small fw-semibold ${cb.checked ? 'text-danger' : 'text-success'}`;
+        });
+      });
+    },
+
+    async saveAll() {
+      const payloadMenus = this.menus.map(m => ({
+        menu_key: m.menu_key,
+        is_maintenance: document.querySelector(`.mcfg-cb[data-key="${m.menu_key}"]`).checked,
+        pesan_maintenance: document.querySelector(`.mcfg-msg[data-key="${m.menu_key}"]`).value.trim()
+      }));
+
+      try {
+        const res = await ApiClient.call('MASTER_MENU_SAVE', { menus: payloadMenus }, true, 'Menyimpan pengaturan maintenance...');
+        if (res && res.menuConfig) {
+          AppState.menuConfig = res.menuConfig;
+          RouterUI.renderMaintenanceBadges();
+        }
+        UI.toast('Pengaturan menu berhasil disimpan.', 'success');
+        this.load();
+      } catch (e) {}
+    }
+  };
+</script>

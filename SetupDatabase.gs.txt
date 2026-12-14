@@ -1,0 +1,181 @@
+/**
+ * Jalankan fungsi 'setupDatabaseSmartTapselV2' SEKALI SAJA dari toolbar editor.
+ * PENTING: Jika sebelumnya sudah ada properti SPREADSHEET_ID dari versi lama,
+ * hapus dulu SPREADSHEET_ID di Setelan Proyek -> Properti Skrip sebelum menjalankan ini.
+ */
+function setupDatabaseSmartTapselV2() {
+  const props = PropertiesService.getScriptProperties();
+  const existingId = props.getProperty('SPREADSHEET_ID');
+  if (existingId) {
+    Logger.log('PERHATIAN: SPREADSHEET_ID sudah terisi (' + existingId + '). Hapus dulu di Properti Skrip jika ingin membuat DB V2 baru.');
+    return;
+  }
+
+  const ss = SpreadsheetApp.create('DB_SMART_TAPSEL_V2_2026');
+  const ssId = ss.getId();
+
+  const schemas = [
+    {
+      name: 'Master_Pegawai',
+      headers: [
+        'pegawai_id', 'nip_baru', 'nip_lama', 'nama_lengkap', 'nik',
+        'status_pegawai', 'jabatan', 'golongan', 'email_kantor',
+        'nama_bank', 'no_rekening', 'no_hp', 'foto_file_id',
+        'role', 'password_hash', 'status_aktif', 'last_login'
+      ]
+    },
+    {
+      name: 'Master_Mitra',
+      headers: [
+        'mitra_id', 'nama_mitra', 'bintang', 'no_hp', 'email',
+        'nama_bank', 'no_rekening', 'kecamatan_asal', 'desa_asal',
+        'catatan_petugas', 'foto_file_id', 'status_aktif'
+      ]
+    },
+    {
+      name: 'Kategori_Links',
+      headers: ['kategori_id', 'nama_kategori', 'urutan', 'status_aktif']
+    },
+    {
+      name: 'App_Links',
+      headers: ['link_id', 'kategori', 'judul_tautan', 'url', 'jenis', 'keterangan', 'is_public', 'status_aktif']
+    },
+    {
+      name: 'Master_Tim',
+      headers: ['tim_id', 'nama_tim', 'ketua_tim_id', 'deskripsi', 'status_aktif']
+    },
+    {
+      name: 'Struktur_Tim_Anggota',
+      headers: ['struktur_id', 'tim_id', 'nama_sub_tim', 'pj_id', 'anggota_ids_json', 'status_aktif']
+    },
+    {
+      name: 'Kegiatan',
+      headers: ['kegiatan_id', 'tim_id', 'nama_kegiatan', 'pj_id', 'tahun', 'bulan', 'tgl_mulai', 'tgl_akhir', 'auto_generate_sub', 'status', 'created_at']
+    },
+    {
+      name: 'Template_SubKegiatan',
+      headers: ['template_id', 'tahap', 'nama_sub', 'is_default_auto', 'urutan', 'status_aktif']
+    },
+    {
+      name: 'Sub_Kegiatan',
+      headers: ['sub_id', 'kegiatan_id', 'tahap', 'nama_sub', 'pic_id', 'tgl_mulai', 'tgl_akhir', 'target', 'realisasi', 'progress_persen', 'status', 'link_drive', 'created_at', 'updated_at']
+    },
+    {
+      name: 'Petugas_Monitoring',
+      headers: ['assign_id', 'kegiatan_id', 'tipe_petugas', 'ref_petugas_id', 'jabatan', 'tgl_mulai', 'tgl_akhir', 'target', 'realisasi', 'progress_persen', 'status', 'periode_tahun', 'periode_bulan', 'honor_kegiatan', 'created_at', 'updated_at']
+    },
+    {
+      name: 'Config_Honor',
+      headers: ['config_id', 'tahun', 'bulan', 'honor_maksimal', 'updated_by', 'updated_at']
+    },
+    {
+      name: 'Upload_Laporan',
+      headers: ['laporan_id', 'jenis_laporan', 'tahun', 'triwulan', 'bulan', 'pegawai_id', 'file_id', 'file_name', 'file_url', 'folder_path', 'uploaded_by', 'uploaded_at']
+    },
+    {
+      name: 'Album_Dokumentasi',
+      headers: ['album_id', 'tahun', 'bulan', 'tanggal', 'nama_kegiatan', 'file_id', 'file_name', 'file_url', 'folder_path', 'keterangan', 'uploaded_by', 'uploaded_at']
+    },
+    {
+      name: 'Audit_Logs',
+      headers: ['log_id', 'timestamp', 'nip_user', 'nama_user', 'role', 'modul', 'aksi', 'target_id', 'before_json', 'after_json']
+    }
+  ];
+
+  const defaultSheet = ss.getSheets()[0];
+  schemas.forEach(s => {
+    const sh = ss.insertSheet(s.name);
+    const rng = sh.getRange(1, 1, 1, s.headers.length);
+    rng.setValues([s.headers]).setFontWeight('bold').setBackground('#0f2942').setFontColor('#ffffff');
+    sh.setFrozenRows(1);
+    sh.autoResizeColumns(1, s.headers.length);
+  });
+  ss.deleteSheet(defaultSheet);
+
+  props.setProperty('SPREADSHEET_ID', ssId);
+  props.setProperty('APP_ENV', 'PRODUCTION');
+
+  seedDatabaseV2_(ss);
+
+  Logger.log('====================================================');
+  Logger.log('BERHASIL! Database V2 (14 Sheet) Smart Tapsel siap.');
+  Logger.log('SPREADSHEET_ID : ' + ssId);
+  Logger.log('URL Spreadsheet: ' + ss.getUrl());
+  Logger.log('LOGIN SUPER ADMIN AWAL:');
+  Logger.log('  NIP Baru : 199001012015031001');
+  Logger.log('  Password : Tapsel2026!');
+  Logger.log('====================================================');
+}
+
+function seedDatabaseV2_(ss) {
+  const now = SheetRepository.nowTimestamp();
+  const nipAdmin = '199001012015031001';
+  const passAdmin = AuthMiddleware.hashPassword(nipAdmin, 'Tapsel2026!');
+  const nipOp = '199205122018022001';
+  const passOp = AuthMiddleware.hashPassword(nipOp, 'Tapsel2026!');
+
+  ss.getSheetByName('Master_Pegawai').getRange(2, 1, 2, 17).setValues([
+    ['PEG-001', nipAdmin, '340055001', 'Super Admin Tapsel, S.ST', '1203010101900001', 'PNS', 'Statistisi Ahli Muda', 'III/d', 'admin@bps.go.id', 'BRI', '1234567890', '081200000001', '', 'Super Admin', passAdmin, true, ''],
+    ['PEG-002', nipOp, '340058002', 'Siti Aminah, S.Si', '1203021205920002', 'PNS', 'Statistisi Ahli Pertama', 'III/b', 'siti@bps.go.id', 'BNI', '9876543210', '081200000002', '', 'Operator', passOp, true, '']
+  ]);
+
+  ss.getSheetByName('Master_Mitra').getRange(2, 1, 2, 12).setValues([
+    ['MTR-001', 'Ahmad Harahap', 5, '081300000001', 'ahmad@gmail.com', 'BRI', '0011223344', 'Saipar Dolok Hole', 'Aek Urat', 'Disiplin & rapi', '', true],
+    ['MTR-002', 'Rina Siregar', 4, '081300000002', 'rina@gmail.com', 'Bank Sumut', '5566778899', 'Arse', 'Arse Nauli', 'Cepat tanggap', '', true]
+  ]);
+
+  ss.getSheetByName('Kategori_Links').getRange(2, 1, 6, 4).setValues([
+    ['KAT-01', 'Aplikasi Umum', 1, true],
+    ['KAT-02', 'Administrasi Keuangan', 2, true],
+    ['KAT-03', 'Administrasi Tata Usaha', 3, true],
+    ['KAT-04', 'Tim Sosial', 4, true],
+    ['KAT-05', 'Tim Produksi', 5, true],
+    ['KAT-06', 'Tim Distribusi', 6, true]
+  ]);
+
+  ss.getSheetByName('App_Links').getRange(2, 1, 2, 8).setValues([
+    ['LNK-001', 'Aplikasi Umum', 'Website BPS Kab. Tapanuli Selatan', 'https://tapanuliselatankab.bps.go.id', 'Website', 'Portal resmi publikasi statistik', true, true],
+    ['LNK-002', 'Aplikasi Umum', 'SOBAT Mitra BPS', 'https://mitra.bps.go.id', 'Aplikasi', 'Sistem manajemen mitra statistik', false, true]
+  ]);
+
+  ss.getSheetByName('Master_Tim').getRange(2, 1, 6, 5).setValues([
+    ['TIM-01', 'Tim Sosial', 'PEG-001', 'Statistik Sosial & Kependudukan', true],
+    ['TIM-02', 'Tim Produksi', 'PEG-002', 'Statistik Pertanian, Industri & Konstruksi', true],
+    ['TIM-03', 'Tim Distribusi', 'PEG-001', 'Statistik Harga, Perdagangan & Jasa', true],
+    ['TIM-04', 'Tim Neraca', 'PEG-002', 'Neraca Wilayah & Analisis Statistik', true],
+    ['TIM-05', 'Tim IPDS', 'PEG-001', 'Integrasi Pengolahan & Diseminasi Statistik', true],
+    ['TIM-06', 'Tim Tata Usaha', 'PEG-002', 'Kepegawaian, Keuangan & Umum', true]
+  ]);
+
+  ss.getSheetByName('Struktur_Tim_Anggota').getRange(2, 1, 1, 6).setValues([
+    ['STR-001', 'TIM-02', 'Survei KSA & Ubinan', 'PEG-002', JSON.stringify(['PEG-001', 'PEG-002']), true]
+  ]);
+
+  ss.getSheetByName('Config_Honor').getRange(2, 1, 1, 6).setValues([
+    ['CFG-2026-12', 2026, 12, 3551000, nipAdmin, now]
+  ]);
+
+  ss.getSheetByName('Template_SubKegiatan').getRange(2, 1, 6, 6).setValues([
+    ['TPL-01', '1. Tahap Persiapan', 'Penyiapan dokumen perencanaan / KAK', true, 1, true],
+    ['TPL-02', '1. Tahap Persiapan', 'Rekrutmen & penawaran mitra statistik', true, 2, true],
+    ['TPL-03', '1. Tahap Persiapan', 'Briefing / pelatihan petugas lapangan', true, 3, true],
+    ['TPL-04', '2. Tahap Pelaksanaan', 'Pencacahan & pengumpulan data lapangan', true, 1, true],
+    ['TPL-05', '2. Tahap Pelaksanaan', 'Editing, coding & validasi anomali data', true, 2, true],
+    ['TPL-06', '4. Tahap Pembayaran', 'Verifikasi BAST & pencairan honor petugas', true, 1, true]
+  ]);
+
+  ss.getSheetByName('Kegiatan').getRange(2, 1, 1, 11).setValues([
+    ['KEG-2026-001', 'TIM-02', 'Survei KSA & Ubinan Desember 2026', 'PEG-002', 2026, 12, '2026-12-01', '2026-12-28', true, 'On Proses', now]
+  ]);
+
+  ss.getSheetByName('Sub_Kegiatan').getRange(2, 1, 3, 14).setValues([
+    ['SUB-2026-001', 'KEG-2026-001', '1. Tahap Persiapan', 'Penyiapan dokumen perencanaan / KAK', 'PEG-002', '2026-12-01', '2026-12-05', 1, 1, 100, 'Selesai', '', now, now],
+    ['SUB-2026-002', 'KEG-2026-001', '2. Tahap Pelaksanaan', 'Pencacahan & pengumpulan data lapangan', 'PEG-002', '2026-12-06', '2026-12-20', 50, 28, 56, 'On Proses', '', now, now],
+    ['SUB-2026-003', 'KEG-2026-001', '4. Tahap Pembayaran', 'Verifikasi BAST & pencairan honor petugas', 'PEG-001', '2026-12-21', '2026-12-28', 1, 0, 0, 'Belum Mulai', '', now, now]
+  ]);
+
+  ss.getSheetByName('Petugas_Monitoring').getRange(2, 1, 2, 16).setValues([
+    ['ASG-2026-001', 'KEG-2026-001', 'Mitra', 'MTR-001', 'PPL', '2026-12-06', '2026-12-20', 25, 15, 60, 'On Proses', 2026, 12, 1500000, now, now],
+    ['ASG-2026-002', 'KEG-2026-001', 'Organik', 'PEG-002', 'PML', '2026-12-06', '2026-12-20', 25, 13, 52, 'On Proses', 2026, 12, 0, now, now]
+  ]);
+}

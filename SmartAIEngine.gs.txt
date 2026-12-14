@@ -1,0 +1,374 @@
+const SmartAIEngine = {
+
+  handle(action, sessionUser, payload) {
+    if (action === 'AI_QUERY') {
+      return this.analyzeQuery(sessionUser, payload.query || '', payload.preset || '');
+    }
+    throw { code: 404, message: `Action Smart AI '${action}' tidak dikenali.` };
+  },
+
+  loadSnapshot_() {
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    const kegiatanList = SheetRepository.getAll(Config.SHEETS.KEGIATAN, false);
+    const subList = SheetRepository.getAll(Config.SHEETS.SUB_KEGIATAN, false);
+    const petugasList = SheetRepository.getAll(Config.SHEETS.PETUGAS_MONITORING, false);
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+    const mitraList = SheetRepository.getAll(Config.SHEETS.MITRA, true);
+    const laporanList = SheetRepository.getAll(Config.SHEETS.UPLOAD_LAPORAN, false);
+    const albumList = SheetRepository.getAll(Config.SHEETS.ALBUM_DOKUMENTASI, false);
+
+    const pegMap = {};
+    pegawaiList.forEach(p => { pegMap[p.pegawai_id] = p; });
+    const mitMap = {};
+    mitraList.forEach(m => { mitMap[m.mitra_id] = m; });
+    const timMap = {};
+    timList.forEach(t => { timMap[t.tim_id] = t; });
+
+    const today = new Date();
+    const todayMs = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    const daysUntil = (dateStr) => {
+      if (!dateStr) return null;
+      const parts = String(dateStr).split('-');
+      if (parts.length !== 3) return null;
+      const targetMs = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])).getTime();
+      return Math.round((targetMs - todayMs) / 86400000);
+    };
+
+    const enrichedSubs = subList.map(s => {
+      const prog = Config.computeProgress(s.target, s.realisasi);
+      const st = Config.computeStatus(s.target, s.realisasi, s.tgl_akhir);
+      const sisaHari = daysUntil(s.tgl_akhir);
+      const isAtRisk = st !== 'Selesai' && sisaHari !== null && sisaHari >= 0 && sisaHari <= 3 && prog < 50;
+      return Object.assign({}, s, {
+        progress_persen: prog, status: st, sisa_hari: sisaHari, is_at_risk: isAtRisk,
+        nama_pic: (pegMap[s.pic_id] && pegMap[s.pic_id].nama_lengkap) || '-'
+      });
+    });
+
+    const enrichedPetugas = petugasList.map(p => {
+      const prog = Config.computeProgress(p.target, p.realisasi);
+      const st = Config.computeStatus(p.target, p.realisasi, p.tgl_akhir);
+      const isMitra = p.tipe_petugas === 'Mitra';
+      const ref = isMitra ? (mitMap[p.ref_petugas_id] || {}) : (pegMap[p.ref_petugas_id] || {});
+      return Object.assign({}, p, {
+        progress_persen: prog, status: st,
+        nama_petugas: isMitra ? (ref.nama_mitra || p.ref_petugas_id) : (ref.nama_lengkap || p.ref_petugas_id),
+        bintang: isMitra ? (Number(ref.bintang) || 0) : 0
+      });
+    });
+
+    const enrichedKegiatan = kegiatanList.map(k => {
+      const subs = enrichedSubs.filter(s => String(s.kegiatan_id) === String(k.kegiatan_id));
+      const ptgs = enrichedPetugas.filter(p => String(p.kegiatan_id) === String(k.kegiatan_id));
+      const allItems = subs.concat(ptgs);
+      const total = allItems.length;
+      const selesai = allItems.filter(i => i.status === 'Selesai').length;
+      const terlambat = allItems.filter(i => i.status === 'Terlambat').length;
+      const atRisk = subs.filter(s => s.is_at_risk).length;
+      const avgProg = total > 0 ? Math.round(allItems.reduce((a, b) => a + b.progress_persen, 0) / total) : 0;
+
+      let health = avgProg - terlambat * 15 - atRisk * 8 - (ptgs.length === 0 ? 5 : 0);
+      health = Math.max(0, Math.min(100, health));
+
+      return Object.assign({}, k, {
+        nama_tim: (timMap[k.tim_id] && timMap[k.tim_id].nama_tim) || '-',
+        nama_pj: (pegMap[k.pj_id] && pegMap[k.pj_id].nama_lengkap) || '-',
+        subs, petugas: ptgs, total_item: total, selesai, terlambat, at_risk: atRisk,
+        avg_progress: avgProg, health_score: health
+      });
+    });
+
+    return {
+      today, timList, kegiatan: enrichedKegiatan, subs: enrichedSubs, petugas: enrichedPetugas,
+      pegawai: pegawaiList, mitra: mitraList, laporan: laporanList, album: albumList
+    };
+  },
+
+  analyzeQuery(sessionUser, rawQuery, preset) {
+    const snap = this.loadSnapshot_();
+    const q = String(rawQuery || '').toLowerCase().trim();
+
+    if (preset === 'BRIEFING')    return this.buildExecutiveBriefing_(snap);
+    if (preset === 'RISIKO')      return this.buildRiskAudit_(snap);
+    if (preset === 'HONOR')       return this.buildHonorAnalysis_(snap);
+    if (preset === 'RANKING_TIM') return this.buildTimRanking_(snap);
+    if (preset === 'SDM')         return this.buildSdmAnalysis_(snap);
+    if (preset === 'LAPORAN')     return this.buildLaporanCompliance_(snap);
+
+    const matchedKeg = snap.kegiatan.find(k => q.length >= 3 && q.includes(String(k.nama_kegiatan).toLowerCase()));
+    if (matchedKeg) return this.buildKegiatanDeepDive_(matchedKeg);
+
+    const matchedTim = snap.timList.find(t => q.includes(String(t.nama_tim).toLowerCase().replace('tim ', '')));
+    if (matchedTim && /(tim|kinerja|progres|rekap|saran)/.test(q)) return this.buildTimDetail_(snap, matchedTim);
+
+    if (/(honor|plafon|gaji|kuota|maksimal|pencairan|bayar)/.test(q)) return this.buildHonorAnalysis_(snap);
+    if (/(terlambat|telat|risiko|kendala|peringatan|deadline|tenggat|kritis)/.test(q)) return this.buildRiskAudit_(snap);
+    if (/(ranking|peringkat|banding|terbaik|performa tim|6 tim|semua tim)/.test(q)) return this.buildTimRanking_(snap);
+    if (/(pegawai|mitra|sdm|bintang|rating|organik|petugas)/.test(q)) return this.buildSdmAnalysis_(snap);
+    if (/(laporan|skp|belum upload|sudah upload|album|foto|dokumentasi|arsip)/.test(q)) return this.buildLaporanCompliance_(snap);
+
+    return this.buildExecutiveBriefing_(snap);
+  },
+
+  buildLaporanCompliance_(snap) {
+    const activePeg = snap.pegawai.filter(p => p.status_aktif === true || String(p.status_aktif).toUpperCase() === 'TRUE');
+    const totalPegawai = activePeg.length;
+    const jenisList = ['SKP Triwulan', 'SKP Penetapan', 'SKP Penilaian', 'Laporan Tahunan', 'Laporan Aktivitas'];
+
+    let sumSudah = 0;
+    let sumBelum = 0;
+
+    const rows = jenisList.map(j => {
+      const matchedLaps = snap.laporan.filter(l => l.jenis_laporan === j);
+      const uploadedPegIds = new Set(matchedLaps.map(l => String(l.pegawai_id)));
+      const uploadedNamesByName = new Set(matchedLaps.map(l => String(l.uploaded_by || '').trim()).filter(Boolean));
+
+      const sudahList = [];
+      const belumList = [];
+
+      activePeg.forEach(p => {
+        const isDone = uploadedPegIds.has(String(p.pegawai_id)) || uploadedNamesByName.has(String(p.nama_lengkap || '').trim());
+        if (isDone) sudahList.push(p.nama_lengkap);
+        else belumList.push(p.nama_lengkap);
+      });
+
+      const jumlahSudah = sudahList.length;
+      // Rumus: Total Jumlah Pegawai - Jumlah Sudah Upload
+      const jumlahBelum = Math.max(0, totalPegawai - jumlahSudah);
+      sumSudah += jumlahSudah;
+      sumBelum += jumlahBelum;
+
+      return [
+        j,
+        `${jumlahSudah} / ${totalPegawai}`,
+        String(jumlahBelum),
+        sudahList.length ? sudahList.join(', ') : '-',
+        belumList.length ? belumList.join(', ') : 'Semua sudah upload'
+      ];
+    });
+
+    return {
+      title: 'Statistik Upload Laporan Pegawai (Total Pegawai - Sudah Upload)',
+      summary: `Total pegawai aktif: ${totalPegawai} orang | Akumulasi Sudah Upload: ${sumSudah} | Akumulasi Belum Upload: ${sumBelum} | Total file laporan: ${snap.laporan.length} dokumen.`,
+      metrics: [
+        { label: 'Total Pegawai', value: totalPegawai, tone: 'primary' },
+        { label: 'Sudah Upload', value: sumSudah, tone: 'success' },
+        { label: 'Belum Upload', value: sumBelum, tone: sumBelum > 0 ? 'danger' : 'success' },
+        { label: 'Total File Laporan', value: snap.laporan.length, tone: 'info' }
+      ],
+      table: {
+        headers: ['Jenis Laporan', 'Sudah Upload', 'Belum Upload', 'Daftar Nama Sudah Upload', 'Daftar Nama Belum Upload'],
+        rows: rows
+      },
+      recommendations: [
+        sumBelum > 0
+          ? 'Tindak lanjuti pegawai yang tercantum pada kolom "Belum Upload" sesuai rekap selisih Total Pegawai - Sudah Upload.'
+          : 'Seluruh pegawai telah mengunggah laporan pada seluruh kategori.',
+        'Pastikan nama file tersimpan sesuai format Nama Pegawai-Nama Laporan Lengkap.'
+      ]
+    };
+  },
+
+  buildExecutiveBriefing_(snap) {
+    const totalKeg = snap.kegiatan.length;
+    const totalItems = snap.subs.length + snap.petugas.length;
+    const totalSelesai = snap.subs.filter(s => s.status === 'Selesai').length + snap.petugas.filter(p => p.status === 'Selesai').length;
+    const totalTerlambat = snap.subs.filter(s => s.status === 'Terlambat').length + snap.petugas.filter(p => p.status === 'Terlambat').length;
+    const totalAtRisk = snap.subs.filter(s => s.is_at_risk).length;
+    const avgProg = totalItems > 0
+      ? Math.round((snap.subs.reduce((a, b) => a + b.progress_persen, 0) + snap.petugas.reduce((a, b) => a + b.progress_persen, 0)) / totalItems)
+      : 0;
+
+    const recs = [];
+    if (totalTerlambat > 0) recs.push(`Segera tindak lanjuti ${totalTerlambat} item yang berstatus Terlambat agar tidak menghambat Tahap Pembayaran.`);
+    if (totalAtRisk > 0) recs.push(`Perhatikan ${totalAtRisk} sub-kegiatan berisiko tinggi (tenggat ≤ 3 hari dengan progres < 50%).`);
+    const kegNoPetugas = snap.kegiatan.filter(k => k.petugas.length === 0);
+    if (kegNoPetugas.length > 0) recs.push(`${kegNoPetugas.length} kegiatan belum memiliki petugas pada Tahap 3 (Monitoring Pelaksanaan).`);
+    if (recs.length === 0) recs.push('Seluruh operasional tim terpantau terkendali.');
+
+    return {
+      title: 'Executive Briefing — Kondisi Operasional SMART TAPSEL',
+      summary: `Tercatat ${totalKeg} kegiatan aktif dengan rata-rata progres keseluruhan ${avgProg}% (${totalSelesai} dari ${totalItems} item selesai). Ditemukan ${totalTerlambat} item terlambat dan ${totalAtRisk} sub-kegiatan mendekati tenggat.`,
+      metrics: [
+        { label: 'Kegiatan Aktif', value: totalKeg, tone: 'primary' },
+        { label: 'Rata-rata Progres', value: `${avgProg}%`, tone: 'success' },
+        { label: 'Item Terlambat', value: totalTerlambat, tone: totalTerlambat > 0 ? 'danger' : 'success' },
+        { label: 'Berisiko (≤3 Hari)', value: totalAtRisk, tone: totalAtRisk > 0 ? 'warning' : 'info' }
+      ],
+      table: {
+        headers: ['Kegiatan', 'Tim', 'PJ', 'Progres', 'Terlambat', 'Skor Kesehatan'],
+        rows: snap.kegiatan.map(k => [k.nama_kegiatan, k.nama_tim, k.nama_pj, `${k.avg_progress}%`, k.terlambat, `${k.health_score}/100`])
+      },
+      recommendations: recs
+    };
+  },
+
+  buildRiskAudit_(snap) {
+    const kegMap = {};
+    snap.kegiatan.forEach(k => { kegMap[k.kegiatan_id] = k.nama_kegiatan; });
+    const lateSubs = snap.subs.filter(s => s.status === 'Terlambat' || s.is_at_risk);
+    const latePtgs = snap.petugas.filter(p => p.status === 'Terlambat');
+
+    const rows = lateSubs.map(s => [
+      kegMap[s.kegiatan_id] || s.kegiatan_id, `${s.tahap} — ${s.nama_sub}`, s.nama_pic, s.tgl_akhir || '-', `${s.progress_persen}%`,
+      s.status === 'Terlambat' ? 'TERLAMBAT' : `KRITIS (${s.sisa_hari} hr)`
+    ]).concat(latePtgs.map(p => [
+      kegMap[p.kegiatan_id] || p.kegiatan_id, `Petugas (${p.jabatan}) — ${p.nama_petugas}`, p.tipe_petugas, p.tgl_akhir || '-', `${p.progress_persen}%`, 'TERLAMBAT'
+    ]));
+
+    return {
+      title: 'Audit Keterlambatan & Peringatan Dini (Early Warning)',
+      summary: rows.length > 0 ? `Terdeteksi ${rows.length} item yang memerlukan perhatian segera.` : 'Seluruh jadwal kegiatan berada dalam koridor aman.',
+      metrics: [
+        { label: 'Sub-Keg Terlambat', value: lateSubs.filter(s => s.status === 'Terlambat').length, tone: 'danger' },
+        { label: 'Petugas Terlambat', value: latePtgs.length, tone: 'danger' },
+        { label: 'Mendekati Deadline', value: lateSubs.filter(s => s.is_at_risk).length, tone: 'warning' },
+        { label: 'Total Perhatian', value: rows.length, tone: 'primary' }
+      ],
+      table: {
+        headers: ['Kegiatan', 'Item / Petugas', 'PIC / Tipe', 'Tgl Akhir', 'Progres', 'Level Risiko'],
+        rows: rows.length ? rows : [['-', 'Tidak ada item terlambat atau berisiko', '-', '-', '-', 'AMAN']]
+      },
+      recommendations: rows.length > 0
+        ? ['Lakukan koordinasi cepat dengan PIC/Petugas yang tercatat terlambat.', 'Prioritaskan penyelesaian item yang progresnya sudah mendekati 100%.']
+        : ['Tidak ada tindakan korektif mendesak.']
+    };
+  },
+
+  buildHonorAnalysis_(snap) {
+    const tahun = snap.today.getFullYear();
+    const bulan = snap.today.getMonth() + 1;
+    const cfg = HonorService.getHonorConfig(tahun, bulan);
+    const honorMap = HonorService.getMitraHonorMapByPeriode(tahun, bulan);
+    const mitMap = {};
+    snap.mitra.forEach(m => { mitMap[m.mitra_id] = m; });
+
+    let totalDisalurkan = 0;
+    let hampirPenuh = 0;
+    const rows = Object.keys(honorMap).map(id => {
+      const e = honorMap[id];
+      const m = mitMap[id] || {};
+      const persen = Math.round((e.total / cfg.honor_maksimal) * 100);
+      totalDisalurkan += e.total;
+      if (persen >= 80) hampirPenuh++;
+      return [
+        m.nama_mitra || id, `${e.rincian.length} kegiatan`,
+        `Rp ${e.total.toLocaleString('id-ID')}`, `Rp ${Math.max(0, cfg.honor_maksimal - e.total).toLocaleString('id-ID')}`,
+        `${persen}%`, persen >= 100 ? 'PENUH' : (persen >= 80 ? 'WASPADA (≥80%)' : 'AMAN')
+      ];
+    }).sort((a, b) => parseInt(b[4]) - parseInt(a[4]));
+
+    return {
+      title: `Analisis Plafon & Akumulasi Honor Mitra (${bulan}/${tahun})`,
+      summary: `Plafon maksimal bulan ${bulan}/${tahun} adalah Rp ${cfg.honor_maksimal.toLocaleString('id-ID')}. Total honor mitra teralokasi mencapai Rp ${totalDisalurkan.toLocaleString('id-ID')}.`,
+      metrics: [
+        { label: 'Plafon Maksimal', value: `Rp ${cfg.honor_maksimal.toLocaleString('id-ID')}`, tone: 'primary' },
+        { label: 'Total Teralokasi', value: `Rp ${totalDisalurkan.toLocaleString('id-ID')}`, tone: 'success' },
+        { label: 'Mitra Bertugas', value: rows.length, tone: 'info' },
+        { label: 'Hampir/Penuh (≥80%)', value: hampirPenuh, tone: hampirPenuh > 0 ? 'warning' : 'success' }
+      ],
+      table: {
+        headers: ['Nama Mitra', 'Jml Keg', 'Akumulasi Honor', 'Sisa Kuota', 'Terpakai', 'Status Plafon'],
+        rows: rows.length ? rows : [['-', 'Belum ada alokasi honor mitra pada periode ini', '-', '-', '0%', '-']]
+      },
+      recommendations: [
+        hampirPenuh > 0 ? `Ada ${hampirPenuh} mitra yang honornya ≥ 80% plafon. Alihkan tugas ke mitra berkuota longgar.` : 'Seluruh alokasi honor mitra masih berada dalam batas aman.',
+        'Utamakan mitra bintang 4–5 yang belum mencapai plafon maksimal.'
+      ]
+    };
+  },
+
+  buildTimRanking_(snap) {
+    const ranking = snap.timList.map(t => {
+      const kegs = snap.kegiatan.filter(k => String(k.tim_id) === String(t.tim_id));
+      const avgProg = kegs.length ? Math.round(kegs.reduce((a, b) => a + b.avg_progress, 0) / kegs.length) : 0;
+      const late = kegs.reduce((a, b) => a + b.terlambat, 0);
+      const avgHealth = kegs.length ? Math.round(kegs.reduce((a, b) => a + b.health_score, 0) / kegs.length) : 0;
+      return { nama: t.nama_tim, kegCount: kegs.length, avgProg, late, avgHealth };
+    }).sort((a, b) => b.avgProg - a.avgProg);
+
+    const top = ranking[0];
+    return {
+      title: 'Perbandingan & Peringkat Kinerja Tim Kerja',
+      summary: top ? `Tim dengan capaian progres tertinggi saat ini adalah ${top.nama} (${top.avgProg}%).` : 'Belum ada data kinerja tim.',
+      metrics: [
+        { label: 'Total Tim', value: ranking.length, tone: 'primary' },
+        { label: 'Tim Tertinggi', value: top ? top.nama : '-', tone: 'success' },
+        { label: 'Progres Tertinggi', value: top ? `${top.avgProg}%` : '0%', tone: 'info' },
+        { label: 'Total Terlambat', value: ranking.reduce((a, b) => a + b.late, 0), tone: 'danger' }
+      ],
+      table: {
+        headers: ['Peringkat', 'Nama Tim', 'Jml Kegiatan', 'Rata-rata Progres', 'Item Terlambat', 'Skor Kesehatan'],
+        rows: ranking.map((r, i) => [`#${i + 1}`, r.nama, r.kegCount, `${r.avgProg}%`, r.late, `${r.avgHealth}/100`])
+      },
+      recommendations: ['Evaluasi tim dengan keterlambatan tertinggi pada rapat rutin.', 'Bagikan praktik terbaik tim berkinerja tinggi ke seluruh tim.']
+    };
+  },
+
+  buildTimDetail_(snap, tim) {
+    const kegs = snap.kegiatan.filter(k => String(k.tim_id) === String(tim.tim_id));
+    const avg = kegs.length ? Math.round(kegs.reduce((a, b) => a + b.avg_progress, 0) / kegs.length) : 0;
+    const late = kegs.reduce((a, b) => a + b.terlambat, 0);
+    return {
+      title: `Analisis Mendalam — ${tim.nama_tim}`,
+      summary: `${tim.nama_tim} mengelola ${kegs.length} kegiatan dengan rata-rata progres ${avg}% dan ${late} item terlambat.`,
+      metrics: [
+        { label: 'Kegiatan', value: kegs.length, tone: 'primary' },
+        { label: 'Rata Progres', value: `${avg}%`, tone: 'success' },
+        { label: 'Item Terlambat', value: late, tone: late > 0 ? 'danger' : 'success' }
+      ],
+      table: {
+        headers: ['Kegiatan', 'PJ', 'Periode', 'Progres', 'Terlambat', 'Skor'],
+        rows: kegs.length ? kegs.map(k => [k.nama_kegiatan, k.nama_pj, `${k.bulan}/${k.tahun}`, `${k.avg_progress}%`, k.terlambat, `${k.health_score}/100`]) : [['Belum ada kegiatan', '-', '-', '-', '-', '-']]
+      },
+      recommendations: [late > 0 ? `Fokuskan percepatan pada ${late} item terlambat di ${tim.nama_tim}.` : `Kinerja ${tim.nama_tim} berjalan lancar.`]
+    };
+  },
+
+  buildKegiatanDeepDive_(keg) {
+    const recs = [];
+    if (keg.terlambat > 0) recs.push(`Ada ${keg.terlambat} item terlambat pada kegiatan ini.`);
+    if (keg.petugas.length === 0) recs.push('Belum ada petugas terdaftar pada Tahap 3.');
+    const noDrive = keg.subs.filter(s => s.status === 'Selesai' && !s.link_drive).length;
+    if (noDrive > 0) recs.push(`${noDrive} sub-kegiatan selesai belum melampirkan Link Drive bukti dukung.`);
+    if (!recs.length) recs.push('Kegiatan berjalan baik. Lanjutkan penyelesaian hingga 100%.');
+
+    return {
+      title: `Kesimpulan & Saran Kegiatan: ${keg.nama_kegiatan}`,
+      summary: `Kegiatan di bawah ${keg.nama_tim} (PJ: ${keg.nama_pj}) mencapai progres ${keg.avg_progress}% dengan Skor Kesehatan ${keg.health_score}/100.`,
+      metrics: [
+        { label: 'Progres', value: `${keg.avg_progress}%`, tone: 'primary' },
+        { label: 'Skor Kesehatan', value: `${keg.health_score}/100`, tone: keg.health_score >= 75 ? 'success' : 'warning' },
+        { label: 'Total Petugas', value: keg.petugas.length, tone: 'info' },
+        { label: 'Terlambat', value: keg.terlambat, tone: keg.terlambat > 0 ? 'danger' : 'success' }
+      ],
+      table: {
+        headers: ['Tahap / Peran', 'Sub-Kegiatan / Petugas', 'Target', 'Realisasi', 'Progres', 'Status'],
+        rows: keg.subs.map(s => [s.tahap, s.nama_sub, s.target, s.realisasi, `${s.progress_persen}%`, s.status])
+          .concat(keg.petugas.map(p => [`Tahap 3 (${p.jabatan})`, p.nama_petugas, p.target, p.realisasi, `${p.progress_persen}%`, p.status]))
+      },
+      recommendations: recs
+    };
+  },
+
+  buildSdmAnalysis_(snap) {
+    const pegAktif = snap.pegawai.filter(p => p.status_aktif === true || String(p.status_aktif).toUpperCase() === 'TRUE');
+    const mitAktif = snap.mitra.filter(m => m.status_aktif === true || String(m.status_aktif).toUpperCase() === 'TRUE');
+    const topMitra = mitAktif.filter(m => Number(m.bintang) >= 4).sort((a, b) => Number(b.bintang) - Number(a.bintang));
+    return {
+      title: 'Rekapitulasi SDM (Pegawai Organik & Mitra Statistik)',
+      summary: `Tercatat ${pegAktif.length} pegawai organik aktif dan ${mitAktif.length} mitra statistik aktif (${topMitra.length} mitra bintang 4–5).`,
+      metrics: [
+        { label: 'Pegawai Aktif', value: pegAktif.length, tone: 'primary' },
+        { label: 'Mitra Aktif', value: mitAktif.length, tone: 'info' },
+        { label: 'Mitra Bintang 4–5', value: topMitra.length, tone: 'success' },
+        { label: 'Total SDM', value: pegAktif.length + mitAktif.length, tone: 'warning' }
+      ],
+      table: {
+        headers: ['Nama Mitra Unggulan', 'Bintang', 'Kecamatan', 'Desa', 'Catatan'],
+        rows: topMitra.slice(0, 10).map(m => [m.nama_mitra, `${m.bintang}/5`, m.kecamatan_asal || '-', m.desa_asal || '-', m.catatan_petugas || '-'])
+      },
+      recommendations: ['Prioritaskan mitra bintang 4–5 untuk survei dengan kompleksitas tinggi.', 'Pastikan foto profil dan ID card petugas sudah dicetak.']
+    };
+  }
+};

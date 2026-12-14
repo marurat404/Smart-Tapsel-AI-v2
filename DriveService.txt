@@ -1,0 +1,168 @@
+const DriveService = {
+
+  uploadLaporanPdf({ namaPegawai, namaLaporanLengkap, jenisLaporan, tahun, triwulan, bulan, fileName, base64Data, mimeType }) {
+    const cleanBase64 = this.stripDataUriPrefix_(base64Data);
+    if (mimeType !== 'application/pdf' || !cleanBase64.startsWith('JVBERi0')) {
+      throw { code: 400, message: 'Hanya file berformat PDF yang diperbolehkan untuk Upload Laporan.' };
+    }
+
+    const folderPath = [String(tahun)];
+    if (jenisLaporan === 'SKP Triwulan') {
+      if (!triwulan) throw { code: 400, message: 'Triwulan (1–4) wajib dipilih.' };
+      folderPath.push(`SKP_Triwulan_${triwulan}`);
+    } else if (jenisLaporan === 'Laporan Aktivitas') {
+      if (!bulan) throw { code: 400, message: 'Bulan wajib dipilih untuk Laporan Aktivitas.' };
+      folderPath.push(this.getNamaBulan_(bulan));
+    } else {
+      folderPath.push(String(jenisLaporan || 'Lainnya').replace(/\s+/g, '_'));
+    }
+
+    const cleanPegawai = this.sanitizeName_(namaPegawai || 'Pegawai');
+    const cleanLaporan = this.sanitizeName_(namaLaporanLengkap || jenisLaporan || 'Laporan');
+    const formattedFileName = `${cleanPegawai}-${cleanLaporan}.pdf`;
+
+    return this.saveFileToDrive_({
+      rootPropKey: 'DRIVE_ROOT_LAPORAN_ID',
+      folderPath,
+      fileName: formattedFileName,
+      mimeType: 'application/pdf',
+      base64Data: cleanBase64
+    });
+  },
+
+  uploadAlbumFoto({ tahun, bulan, namaKegiatan, fileName, base64Data, mimeType }) {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowed.includes(mimeType)) {
+      throw { code: 400, message: 'Format foto dokumentasi harus JPG, PNG, atau WebP.' };
+    }
+    const cleanBase64 = this.stripDataUriPrefix_(base64Data);
+    const folderPath = [String(tahun), this.getNamaBulan_(bulan), String(namaKegiatan || 'Umum').trim()];
+
+    return this.saveFileToDrive_({
+      rootPropKey: 'DRIVE_ROOT_ALBUM_ID',
+      folderPath,
+      fileName,
+      mimeType,
+      base64Data: cleanBase64
+    });
+  },
+
+  uploadFotoPetugas({ tipe, refId, base64Data, mimeType }) {
+    const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowed.includes(mimeType)) {
+      throw { code: 400, message: 'Format foto harus JPG, PNG, atau WebP.' };
+    }
+    const cleanBase64 = this.stripDataUriPrefix_(base64Data);
+    const subFolder = tipe === 'Mitra' ? 'Mitra' : 'Pegawai';
+    const ext = mimeType === 'image/png' ? 'png' : (mimeType === 'image/webp' ? 'webp' : 'jpg');
+
+    return this.saveFileToDrive_({
+      rootPropKey: 'DRIVE_ROOT_FOTO_ID',
+      folderPath: [subFolder],
+      fileName: `${refId}_${Date.now()}.${ext}`,
+      mimeType,
+      base64Data: cleanBase64
+    });
+  },
+
+  getFileAsBase64(fileId) {
+    if (!fileId) return null;
+    try {
+      const file = DriveApp.getFileById(String(fileId).trim());
+      const blob = file.getBlob();
+      const mimeType = blob.getContentType();
+      const base64 = Utilities.base64Encode(blob.getBytes());
+      return `data:${mimeType};base64,${base64}`;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  getImageBase64Cached(fileId) {
+    const cleanId = String(fileId || '').trim();
+    if (!cleanId) return null;
+
+    const cacheKey = `IMG_B64_${cleanId}`;
+    const cache = CacheService.getScriptCache();
+    const cached = cache.get(cacheKey);
+    if (cached) return cached;
+
+    const dataUri = this.getFileAsBase64(cleanId);
+    if (dataUri && dataUri.length < 95000) {
+      try { cache.put(cacheKey, dataUri, 21600); } catch (e) {}
+    }
+    return dataUri;
+  },
+
+  deleteFile(fileId) {
+    if (!fileId) return { deleted: false };
+    try {
+      DriveApp.getFileById(String(fileId).trim()).setTrashed(true);
+      return { deleted: true, fileId };
+    } catch (e) {
+      Logger.log('[DRIVE_DELETE_WARN] ' + e.message);
+      return { deleted: false, fileId };
+    }
+  },
+
+  extractFolderId_(rawVal) {
+    const s = String(rawVal || '').trim();
+    const match = s.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+    return match ? match[1] : s;
+  },
+
+  saveFileToDrive_({ rootPropKey, folderPath, fileName, mimeType, base64Data }) {
+    const rawId = Config.getProp(rootPropKey, true);
+    const rootId = this.extractFolderId_(rawId);
+
+    return SheetRepository.withScriptLock(() => {
+      let folder;
+      try {
+        folder = DriveApp.getFolderById(rootId);
+      } catch (e) {
+        throw {
+          code: 500,
+          message: `Folder Drive '${rootPropKey}' (${rootId}) tidak valid. Jalankan upgradeSmartTapselV21().`
+        };
+      }
+
+      folderPath.forEach(rawName => {
+        const clean = this.sanitizeName_(rawName);
+        if (clean) {
+          const existing = folder.getFoldersByName(clean);
+          folder = existing.hasNext() ? existing.next() : folder.createFolder(clean);
+        }
+      });
+
+      const bytes = Utilities.base64Decode(base64Data);
+      const blob = Utilities.newBlob(bytes, mimeType, this.sanitizeName_(fileName));
+      const file = folder.createFile(blob);
+
+      return {
+        fileId: file.getId(),
+        fileName: file.getName(),
+        fileUrl: file.getUrl(),
+        folderPath: folderPath.join('/')
+      };
+    }, 20000);
+  },
+
+  sanitizeName_(str) {
+    return String(str || '').replace(/[\/\\:*?"<>|]/g, '_').trim().substring(0, 140);
+  },
+
+  stripDataUriPrefix_(str) {
+    if (!str) return '';
+    const idx = str.indexOf('base64,');
+    return idx !== -1 ? str.substring(idx + 7) : str;
+  },
+
+  getNamaBulan_(bulan) {
+    const map = {
+      1: '01_Januari', 2: '02_Februari', 3: '03_Maret', 4: '04_April',
+      5: '05_Mei', 6: '06_Juni', 7: '07_Juli', 8: '08_Agustus',
+      9: '09_September', 10: '10_Oktober', 11: '11_November', 12: '12_Desember'
+    };
+    return map[Number(bulan)] || String(bulan);
+  }
+};

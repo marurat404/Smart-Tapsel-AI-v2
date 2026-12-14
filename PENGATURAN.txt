@@ -1,0 +1,33 @@
+PENGATURAN
+
+versi terakhir yang stabil v23 13 des 2026
+
+1. CHEKLIST Tampilkan file manifes "appsscript.json" di editor (file appscript.json tidak ditambahkan manual, tetapi begitu di check list pengaturannya akan tampil otomatis. tinggal mengganti isi kodenya seperti dibawah :
+{
+  "timeZone": "Asia/Jakarta",
+  "dependencies": {},
+  "exceptionLogging": "STACKDRIVER",
+  "runtimeVersion": "V8",
+  "webapp": {
+    "executeAs": "USER_DEPLOYING",
+    "access": "ANYONE_ANONYMOUS"
+  },
+  "oauthScopes": [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/script.send_mail"
+  ]
+}
+
+2. Properti Skrip
+Properti		Nilai
+APP_ENV			PRODUCTION
+DRIVE_ROOT_ALBUM_ID	1r08Jbo6VnAYqsvg1lWdihxCsia3Bvb86
+DRIVE_ROOT_FOTO_ID	1mOdhUmEESCgqI_FNQBLvDYhOjqkZbGs
+DRIVE_ROOT_LAPORAN_ID	1mHpawaVNTiNpydQMNuR5aQuNSvW0NE_G
+SPREADSHEET_ID		1k668BgnGuSQG81PxyE87aA1yMXttJcmOxTX85dYgfT0
+
+3. untuk membuat database spreasheet jalan fungsi setupDatabaseSmartTapselv2
+4. update database jalankan fungsi upgradeSmartTapselv21
+5. Untuk melakukan perbaikan password dan nip admin jalankan fungsi sinkronNipSuperAdmin

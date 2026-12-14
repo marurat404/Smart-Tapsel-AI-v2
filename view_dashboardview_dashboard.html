@@ -1,0 +1,201 @@
+<section id="view-dashboard" class="app-view">
+  <!-- KPI Cards -->
+  <div class="row g-3 mb-3">
+    <div class="col-6 col-xl-3">
+      <div class="card-clean kpi-card">
+        <div>
+          <div class="text-muted small">Tim Kerja</div>
+          <div class="fs-4 fw-bold" id="kpi-tim">0</div>
+        </div>
+        <div class="kpi-icon bg-primary-subtle text-primary"><i class="bi bi-diagram-3"></i></div>
+      </div>
+    </div>
+    <div class="col-6 col-xl-3">
+      <div class="card-clean kpi-card">
+        <div>
+          <div class="text-muted small">Kegiatan Aktif</div>
+          <div class="fs-4 fw-bold" id="kpi-keg">0</div>
+        </div>
+        <div class="kpi-icon bg-info-subtle text-info"><i class="bi bi-clipboard-data"></i></div>
+      </div>
+    </div>
+    <div class="col-6 col-xl-3">
+      <div class="card-clean kpi-card">
+        <div>
+          <div class="text-muted small">SDM (Pegawai / Mitra)</div>
+          <div class="fs-4 fw-bold" id="kpi-sdm">0 / 0</div>
+        </div>
+        <div class="kpi-icon bg-warning-subtle text-warning"><i class="bi bi-people"></i></div>
+      </div>
+    </div>
+    <div class="col-6 col-xl-3">
+      <div class="card-clean kpi-card">
+        <div>
+          <div class="text-muted small">Rata-rata Progres</div>
+          <div class="fs-4 fw-bold text-success" id="kpi-prog">0%</div>
+        </div>
+        <div class="kpi-icon bg-success-subtle text-success"><i class="bi bi-graph-up-arrow"></i></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Charts Row -->
+  <div class="row g-3 mb-3">
+    <div class="col-lg-4">
+      <div class="card-clean p-3 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h6 class="fw-bold mb-0 small text-uppercase text-secondary">Distribusi Status</h6>
+          <button type="button" class="btn btn-sm btn-light py-0 px-2" onclick="DashboardView.load()" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+        <div style="height:220px;position:relative;">
+          <canvas id="chart-status"></canvas>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-8">
+      <div class="card-clean p-3 h-100">
+        <h6 class="fw-bold mb-2 small text-uppercase text-secondary">Progres Kinerja per Tim (%)</h6>
+        <div style="height:220px;position:relative;">
+          <canvas id="chart-tim"></canvas>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ringkasan Kegiatan Publik -->
+  <div class="card-clean p-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h6 class="fw-bold mb-0"><i class="bi bi-bar-chart-steps me-1 text-primary"></i> Ringkasan Progres Kegiatan</h6>
+      <input type="text" id="dash-search" class="form-control form-control-sm" style="max-width:240px;" placeholder="Cari kegiatan / tim..." oninput="DashboardView.renderTable()">
+    </div>
+    <div class="table-responsive">
+      <table class="table table-hover table-compact mb-0">
+        <thead>
+          <tr>
+            <th>Nama Kegiatan</th>
+            <th>Tim</th>
+            <th>Periode</th>
+            <th style="min-width:150px;">Progres</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="dash-keg-tbody">
+          <tr><td colspan="5" class="text-center text-muted py-3">Memuat statistik publik...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<script>
+  const DashboardView = {
+    cacheKeg: [],
+    chartStatus: null,
+    chartTim: null,
+
+    async load() {
+      try {
+        const data = await ApiClient.call('PUBLIC_GET_DASHBOARD', {}, true, 'Memuat Dashboard Statistik...');
+        if (data && data.menuConfig) {
+          AppState.menuConfig = data.menuConfig;
+          if (typeof RouterUI !== 'undefined' && RouterUI.renderMaintenanceBadges) {
+            RouterUI.renderMaintenanceBadges();
+          }
+        }
+
+        const kpi = (data && data.kpi) || {};
+        document.getElementById('kpi-tim').textContent = kpi.total_tim || 0;
+        document.getElementById('kpi-keg').textContent = kpi.total_kegiatan || 0;
+        document.getElementById('kpi-sdm').textContent = `${kpi.total_pegawai || 0} / ${kpi.total_mitra || 0}`;
+        document.getElementById('kpi-prog').textContent = `${kpi.overall_progress || 0}%`;
+
+        if (typeof Chart !== 'undefined') {
+          this.renderCharts(kpi.status_breakdown || {}, (data && data.tim_stats) || []);
+        }
+        this.cacheKeg = (data && data.kegiatan_ringkas) || [];
+        this.renderTable();
+      } catch (e) {
+        const tbody = document.getElementById('dash-keg-tbody');
+        if (tbody) {
+          const msg = (e && e.message) ? e.message : 'Gagal memuat data dari database.';
+          tbody.innerHTML = `<tr><td colspan="5" class="text-center text-danger py-3">${UI.esc(msg)}</td></tr>`;
+        }
+      }
+    },
+
+    renderCharts(sb, timStats) {
+      const ctxS = document.getElementById('chart-status');
+      if (ctxS) {
+        if (this.chartStatus) this.chartStatus.destroy();
+        this.chartStatus = new Chart(ctxS, {
+          type: 'doughnut',
+          data: {
+            labels: ['Belum Mulai', 'On Proses', 'Selesai', 'Terlambat'],
+            datasets: [{
+              data: [sb['Belum Mulai'] || 0, sb['On Proses'] || 0, sb['Selesai'] || 0, sb['Terlambat'] || 0],
+              backgroundColor: ['#94a3b8', '#2563eb', '#16a34a', '#dc2626'],
+              borderWidth: 2
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            cutout: '62%',
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } }
+          }
+        });
+      }
+
+      const ctxT = document.getElementById('chart-tim');
+      if (ctxT) {
+        if (this.chartTim) this.chartTim.destroy();
+        this.chartTim = new Chart(ctxT, {
+          type: 'bar',
+          data: {
+            labels: timStats.map(t => t.nama_tim),
+            datasets: [{
+              label: 'Progres (%)',
+              data: timStats.map(t => t.rata_progress),
+              backgroundColor: '#1d6fa5',
+              borderRadius: 6
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { y: { beginAtZero: true, max: 100 } },
+            plugins: { legend: { display: false } }
+          }
+        });
+      }
+    },
+
+    renderTable() {
+      const q = (document.getElementById('dash-search').value || '').toLowerCase();
+      const rows = this.cacheKeg.filter(k =>
+        (k.nama_kegiatan || '').toLowerCase().includes(q) ||
+        (k.nama_tim || '').toLowerCase().includes(q)
+      );
+      const tbody = document.getElementById('dash-keg-tbody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted py-3">Belum ada kegiatan.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(k => `
+        <tr>
+          <td class="fw-semibold">${UI.esc(k.nama_kegiatan)}</td>
+          <td>${UI.esc(k.nama_tim)}</td>
+          <td>${UI.esc(k.periode)}</td>
+          <td>
+            <div class="d-flex align-items-center gap-2">
+              <div class="progress flex-grow-1" style="height:7px;">
+                <div class="progress-bar bg-primary" style="width:${k.progress}%"></div>
+              </div>
+              <small class="fw-semibold">${k.progress}%</small>
+            </div>
+          </td>
+          <td>${UI.statusBadge(k.status)}</td>
+        </tr>`).join('');
+    }
+  };
+</script>

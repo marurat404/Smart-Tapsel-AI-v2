@@ -1,0 +1,100 @@
+<div class="modal fade" id="loginModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content border-0 shadow-lg rounded-3 overflow-hidden">
+      <div class="p-3 text-white d-flex justify-content-between align-items-center" style="background:#0f2942;">
+        <div class="d-flex align-items-center gap-2">
+          <i class="bi bi-shield-lock-fill text-warning fs-5"></i>
+          <div>
+            <div class="fw-bold small lh-1">Akun Pegawai SMART TAPSEL</div>
+            <small class="text-white-50" style="font-size:0.7rem;">BPS Kab. Tapanuli Selatan</small>
+          </div>
+        </div>
+        <button type="button" class="btn-close btn-close-white btn-sm" data-bs-dismiss="modal" aria-label="Tutup"></button>
+      </div>
+
+      <div class="modal-body p-4">
+        <ul class="nav nav-pills nav-fill nav-sm mb-3 gap-1" id="auth-mode-tabs">
+          <li class="nav-item">
+            <button type="button" class="nav-link active btn-sm py-1" id="tab-auth-login" onclick="AuthUI.switchAuthTab('login')">Login</button>
+          </li>
+          <li class="nav-item">
+            <button type="button" class="nav-link btn-sm py-1" id="tab-auth-forgot" onclick="AuthUI.switchAuthTab('forgot')">Lupa Pass</button>
+          </li>
+          <li class="nav-item d-none" id="li-auth-change">
+            <button type="button" class="nav-link btn-sm py-1" id="tab-auth-change" onclick="AuthUI.switchAuthTab('change')">Ganti Pass</button>
+          </li>
+        </ul>
+
+        <!-- Form Login -->
+        <form id="login-form" onsubmit="AuthUI.submitLogin(event)">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold mb-1">NIP Baru (atau NIP Lama)</label>
+            <input type="text" id="login-nip" class="form-control form-control-sm" placeholder="Contoh: 198206012024211001" required autocomplete="username">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold mb-1">Password</label>
+            <div class="input-group input-group-sm">
+              <input type="password" id="login-password" class="form-control" placeholder="Masukkan password" required autocomplete="current-password">
+              <button class="btn btn-outline-secondary" type="button" onclick="AuthUI.togglePassword('login-password', 'login-eye-icon')" aria-label="Tampilkan password">
+                <i class="bi bi-eye" id="login-eye-icon"></i>
+              </button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm w-100 fw-semibold py-2" style="background:#0f2942;border-color:#0f2942;">
+            <i class="bi bi-box-arrow-in-right me-1"></i> Masuk
+          </button>
+        </form>
+
+        <!-- Form Lupa Password (2 Tahap: Kirim Kode Reset -> Konfirmasi Kode & Password Baru) -->
+        <div id="forgot-form" class="d-none">
+          <p class="small text-muted mb-2">Masukkan NIP untuk menerima <strong>Kode Reset 6 Digit</strong> di email terdaftar. Password lama tidak langsung berubah sebelum kode dikonfirmasi.</p>
+
+          <form id="forgot-step1-form" onsubmit="AuthUI.submitRequestResetCode(event)">
+            <div class="mb-2">
+              <label class="form-label small fw-semibold mb-1">NIP Pegawai</label>
+              <input type="text" id="forgot-nip" class="form-control form-control-sm" placeholder="Masukkan NIP Baru / Lama" required>
+            </div>
+            <button type="submit" class="btn btn-warning btn-sm w-100 fw-semibold text-dark py-2">
+              <i class="bi bi-envelope-paper me-1"></i> Kirim Kode Reset ke Email
+            </button>
+          </form>
+
+          <form id="forgot-step2-form" class="d-none mt-3 pt-3 border-top" onsubmit="AuthUI.submitConfirmResetPassword(event)">
+            <div class="alert alert-info small py-2 mb-2">Kode reset berlaku 15 menit. Masukkan kode dari email &amp; password baru Anda.</div>
+            <div class="mb-2">
+              <label class="form-label small fw-semibold mb-1">Kode Reset (6 Digit)</label>
+              <input type="text" id="forgot-code" class="form-control form-control-sm" maxlength="6" placeholder="Contoh: 482910" required>
+            </div>
+            <div class="mb-3">
+              <label class="form-label small fw-semibold mb-1">Password Baru (Min. 6 karakter)</label>
+              <input type="password" id="forgot-new-password" class="form-control form-control-sm" minlength="6" required>
+            </div>
+            <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold py-2">
+              <i class="bi bi-check2-circle me-1"></i> Verifikasi Kode &amp; Simpan Password Baru
+            </button>
+          </form>
+        </div>
+
+        <!-- Form Ganti Password Baru -->
+        <form id="change-pass-form" class="d-none" onsubmit="AuthUI.submitChangePassword(event)">
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1">Password Saat Ini</label>
+            <input type="password" id="chg-old-password" class="form-control form-control-sm" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold mb-1">Password Baru (Min. 6 karakter)</label>
+            <div class="input-group input-group-sm">
+              <input type="password" id="chg-new-password" class="form-control" minlength="6" required>
+              <button class="btn btn-outline-secondary" type="button" onclick="AuthUI.togglePassword('chg-new-password', 'chg-eye-icon')">
+                <i class="bi bi-eye" id="chg-eye-icon"></i>
+              </button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold py-2">
+            <i class="bi bi-key me-1"></i> Simpan Password Baru
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>

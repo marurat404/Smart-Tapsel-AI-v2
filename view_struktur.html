@@ -1,0 +1,248 @@
+<section id="view-struktur" class="app-view d-none">
+  <div class="card-clean p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <h6 class="fw-bold mb-0"><i class="bi bi-diagram-3-fill text-primary me-1"></i> Struktur Tim Kerja &amp; Tim Besar</h6>
+        <small class="text-muted">Kelola Tim Besar (tambah, edit/update, hapus), Ketua Tim, Sub-Tim/Kegiatan, dan anggota</small>
+      </div>
+      <button id="btn-str-add-tim" class="btn btn-primary btn-sm fw-semibold d-none" onclick="StrukturView.openTimModal(null)">
+        <i class="bi bi-plus-circle me-1"></i> Tambah Tim Besar
+      </button>
+    </div>
+  </div>
+
+  <div id="str-container" class="vstack gap-3"></div>
+</section>
+
+<!-- Modal Tambah / Edit & Update Tim Besar -->
+<div class="modal fade" id="timModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header">
+        <h6 class="modal-title fw-bold" id="tim-modal-title">Pengaturan Tim Besar</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="tim-id">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Nama Tim Besar *</label>
+          <input type="text" id="tim-nama" class="form-control form-control-sm" placeholder="Contoh: TIM SOSIAL">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Ketua Tim *</label>
+          <select id="tim-ketua" class="form-select form-select-sm"></select>
+        </div>
+        <div class="mb-0">
+          <label class="form-label small fw-semibold">Deskripsi</label>
+          <input type="text" id="tim-desc" class="form-control form-control-sm" placeholder="Opsional">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-tim-save" onclick="StrukturView.saveTim()">Simpan Tim Besar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Tambah/Edit Sub-Tim & Anggota -->
+<div class="modal fade" id="strukturModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header">
+        <h6 class="modal-title fw-bold" id="str-modal-title">Tambah Sub-Tim / Kegiatan</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="str-id">
+        <input type="hidden" id="str-tim-id">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Nama Sub-Tim / Survei *</label>
+          <input type="text" id="str-nama" class="form-control form-control-sm" placeholder="Contoh: Susenas / Sakernas / Ubinan">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Penanggung Jawab (PJ) *</label>
+          <select id="str-pj" class="form-select form-select-sm"></select>
+        </div>
+        <div class="mb-0">
+          <label class="form-label small fw-semibold">Pilih Anggota Tim (Terurut Abjad)</label>
+          <div id="str-anggota-list" class="border rounded p-2" style="max-height:220px;overflow-y:auto;"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="StrukturView.saveStruktur()">Simpan Struktur</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const StrukturView = {
+    data: { isAdmin: false, timList: [], pegawaiOptions: [] },
+
+    getSortedPegawai() {
+      return (this.data.pegawaiOptions || []).slice().sort((a, b) =>
+        String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' })
+      );
+    },
+
+    async load() {
+      try {
+        this.data = await ApiClient.call('MASTER_STRUKTUR_LIST', {}, true, 'Memuat Struktur Tim...');
+        document.getElementById('btn-str-add-tim').classList.toggle('d-none', !this.data.isAdmin);
+        this.render();
+      } catch (e) {}
+    },
+
+    render() {
+      const wrap = document.getElementById('str-container');
+      const timList = this.data.timList || [];
+      if (!timList.length) {
+        wrap.innerHTML = '<div class="card-clean p-4 text-center text-muted">Belum ada Tim Besar terdaftar.</div>';
+        return;
+      }
+
+      wrap.innerHTML = timList.map(t => `
+        <div class="card-clean p-3">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 pb-2 border-bottom">
+            <div>
+              <h6 class="fw-bold mb-0 text-primary">${UI.esc(t.nama_tim)} <span class="badge bg-light text-dark border ms-1">${UI.esc(t.tim_id)}</span></h6>
+              <small class="text-muted">Ketua Tim: <strong>${UI.esc(t.nama_ketua)}</strong> • ${t.sub_tim.length} Sub-Tim/Kegiatan${t.deskripsi ? ' • ' + UI.esc(t.deskripsi) : ''}</small>
+            </div>
+            ${this.data.isAdmin ? `
+              <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-sm btn-outline-warning" onclick="StrukturView.openTimModal('${UI.esc(t.tim_id)}')" title="Edit / Update Tim Besar"><i class="bi bi-pencil-square"></i> Edit Tim</button>
+                <button type="button" class="btn btn-sm btn-outline-danger" onclick="StrukturView.deleteTim('${UI.esc(t.tim_id)}')" title="Hapus Tim Besar"><i class="bi bi-trash"></i> Hapus Tim</button>
+                <button type="button" class="btn btn-sm btn-primary" onclick="StrukturView.openStrukturModal('${UI.esc(t.tim_id)}')"><i class="bi bi-plus-lg"></i> Tambah Sub-Tim</button>
+              </div>` : ''}
+          </div>
+
+          <div class="row g-3">
+            ${t.sub_tim.length ? t.sub_tim.map(s => `
+              <div class="col-md-6 col-xl-4">
+                <div class="border rounded-3 overflow-hidden h-100 d-flex flex-column">
+                  <div class="p-2 px-3 text-white d-flex justify-content-between align-items-center" style="background:linear-gradient(135deg,#0f2942,#1d6fa5);">
+                    <div class="fw-bold small">${UI.esc(s.nama_sub_tim)}</div>
+                    <span class="badge bg-warning text-dark">${s.total_unik} Org Unik</span>
+                  </div>
+                  <div class="p-3 flex-grow-1 small">
+                    <div class="mb-2 p-2 rounded bg-light">
+                      <div class="text-muted" style="font-size:0.7rem;">PENANGGUNG JAWAB</div>
+                      <div class="fw-semibold">${UI.esc(s.nama_pj)}</div>
+                    </div>
+                    <div class="text-muted mb-1" style="font-size:0.7rem;">ANGGOTA (${s.anggota_list.length})</div>
+                    <ul class="list-unstyled mb-0 vstack gap-1">
+                      ${s.anggota_list.map(a => `<li><i class="bi bi-person-fill text-primary me-1"></i>${UI.esc(a.nama_lengkap)}</li>`).join('') || '<li class="text-muted">-</li>'}
+                    </ul>
+                  </div>
+                  ${this.data.isAdmin ? `
+                    <div class="p-2 px-3 bg-light border-top d-flex justify-content-end gap-2">
+                      <button type="button" class="btn btn-sm btn-link text-warning p-0 text-decoration-none" onclick="StrukturView.openStrukturModal('${UI.esc(t.tim_id)}','${UI.esc(s.struktur_id)}')"><i class="bi bi-pencil"></i> Edit</button>
+                      <button type="button" class="btn btn-sm btn-link text-danger p-0 text-decoration-none" onclick="StrukturView.deleteStruktur('${UI.esc(s.struktur_id)}')"><i class="bi bi-trash"></i> Hapus</button>
+                    </div>` : ''}
+                </div>
+              </div>`).join('') : '<div class="col-12 small text-muted">Belum ada sub-tim terdaftar pada tim ini.</div>'}
+          </div>
+        </div>`).join('');
+    },
+
+    openTimModal(timId = null) {
+      const sortedPeg = this.getSortedPegawai();
+      document.getElementById('tim-ketua').innerHTML = sortedPeg
+        .map(p => `<option value="${UI.esc(p.id)}">${UI.esc(p.nama)}</option>`).join('');
+
+      if (timId) {
+        const t = this.data.timList.find(x => String(x.tim_id) === String(timId));
+        document.getElementById('tim-modal-title').textContent = 'Edit / Update Tim Besar';
+        document.getElementById('btn-tim-save').textContent = 'Update Tim Besar';
+        document.getElementById('tim-id').value = t.tim_id;
+        document.getElementById('tim-nama').value = t.nama_tim;
+        document.getElementById('tim-ketua').value = t.ketua_tim_id;
+        document.getElementById('tim-desc').value = t.deskripsi || '';
+      } else {
+        document.getElementById('tim-modal-title').textContent = 'Tambah Tim Besar Baru';
+        document.getElementById('btn-tim-save').textContent = 'Simpan Tim Besar';
+        document.getElementById('tim-id').value = '';
+        document.getElementById('tim-nama').value = '';
+        document.getElementById('tim-desc').value = '';
+      }
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('timModal')).show();
+    },
+
+    async saveTim() {
+      const payload = {
+        tim_id: document.getElementById('tim-id').value || null,
+        nama_tim: document.getElementById('tim-nama').value.trim(),
+        ketua_tim_id: document.getElementById('tim-ketua').value,
+        deskripsi: document.getElementById('tim-desc').value.trim()
+      };
+      if (!payload.nama_tim) return UI.toast('Nama Tim Besar wajib diisi.', 'warning');
+      try {
+        await ApiClient.call('MASTER_TIM_SAVE', payload, true, payload.tim_id ? 'Mengupdate Tim Besar...' : 'Menambahkan Tim Besar...');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('timModal')).hide();
+        UI.toast(payload.tim_id ? 'Tim Besar berhasil diupdate.' : 'Tim Besar baru ditambahkan.', 'success');
+        this.load();
+      } catch (e) {}
+    },
+
+    deleteTim(timId) {
+      const t = this.data.timList.find(x => String(x.tim_id) === String(timId));
+      const label = t ? t.nama_tim : timId;
+      UI.confirm('Hapus Tim Besar', `Hapus Tim Besar '${label}'? Lanjutkan?`, async () => {
+        try {
+          await ApiClient.call('MASTER_TIM_DELETE', { tim_id: timId }, true, 'Menghapus Tim Besar...');
+          UI.toast(`Tim Besar '${label}' dihapus.`, 'success');
+          this.load();
+        } catch (e) {}
+      });
+    },
+
+    openStrukturModal(timId, strukturId = null) {
+      const tim = this.data.timList.find(x => String(x.tim_id) === String(timId));
+      const ex = strukturId ? tim.sub_tim.find(s => String(s.struktur_id) === String(strukturId)) : null;
+      const selectedSet = new Set(ex ? ex.anggota_ids : []);
+      const sortedPeg = this.getSortedPegawai();
+
+      document.getElementById('str-modal-title').textContent = ex ? 'Edit Sub-Tim / Kegiatan' : `Tambah ke ${tim.nama_tim}`;
+      document.getElementById('str-id').value = ex ? ex.struktur_id : '';
+      document.getElementById('str-tim-id').value = timId;
+      document.getElementById('str-nama').value = ex ? ex.nama_sub_tim : '';
+      document.getElementById('str-pj').innerHTML = sortedPeg
+        .map(p => `<option value="${UI.esc(p.id)}">${UI.esc(p.nama)}</option>`).join('');
+      if (ex) document.getElementById('str-pj').value = ex.pj_id;
+
+      document.getElementById('str-anggota-list').innerHTML = sortedPeg.map(p => `
+        <div class="form-check small">
+          <input class="form-check-input str-anggota-cb" type="checkbox" value="${UI.esc(p.id)}" id="cb-ang-${UI.esc(p.id)}" ${selectedSet.has(p.id) ? 'checked' : ''}>
+          <label class="form-check-label" for="cb-ang-${UI.esc(p.id)}">${UI.esc(p.nama)} <span class="text-muted">(${UI.esc(p.jabatan)})</span></label>
+        </div>`).join('');
+
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('strukturModal')).show();
+    },
+
+    async saveStruktur() {
+      const anggotaIds = Array.from(document.querySelectorAll('.str-anggota-cb:checked')).map(cb => cb.value);
+      const payload = {
+        struktur_id: document.getElementById('str-id').value || null,
+        tim_id: document.getElementById('str-tim-id').value,
+        nama_sub_tim: document.getElementById('str-nama').value.trim(),
+        pj_id: document.getElementById('str-pj').value,
+        anggota_ids: anggotaIds
+      };
+      if (!payload.nama_sub_tim) return UI.toast('Nama sub-tim wajib diisi.', 'warning');
+      try {
+        await ApiClient.call('MASTER_STRUKTUR_SAVE', payload, true);
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('strukturModal')).hide();
+        UI.toast('Struktur tim disimpan.', 'success');
+        this.load();
+      } catch (e) {}
+    },
+
+    deleteStruktur(id) {
+      UI.confirm('Hapus Sub-Tim', 'Hapus sub-tim ini dari struktur?', async () => {
+        try { await ApiClient.call('MASTER_STRUKTUR_DELETE', { struktur_id: id }, true); UI.toast('Dihapus.', 'success'); this.load(); } catch (e) {}
+      });
+    }
+  };
+</script>

@@ -1,0 +1,257 @@
+<section id="view-idcard" class="app-view d-none">
+  <div class="card-clean p-3 mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-5">
+        <label class="form-label small fw-bold text-secondary mb-1">1. PILIH KEGIATAN</label>
+        <select id="idc-kegiatan" class="form-select form-select-sm" onchange="IdCardView.renderPetugasList()"></select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small fw-bold text-secondary mb-1">2. UKURAN STANDAR (ISO CR80)</label>
+        <select id="idc-layout" class="form-select form-select-sm">
+          <option value="LANDSCAPE">CR80 Landscape (85.6 × 54 mm • 8/A4)</option>
+          <option value="PORTRAIT">CR80 Portrait (54 × 85.6 mm • 9/A4)</option>
+        </select>
+      </div>
+      <div class="col-md-3">
+        <button class="btn btn-danger btn-sm w-100 fw-semibold" onclick="IdCardView.generatePdf()">
+          <i class="bi bi-file-earmark-pdf-fill me-1"></i> Generate PDF A4
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card-clean p-3">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <div class="small fw-semibold text-secondary">Pilih Petugas untuk Dicetak (BADAN PUSAT STATISTIK / KABUPATEN TAPANULI SELATAN)</div>
+      <div class="d-flex gap-2">
+        <button class="btn btn-xs btn-outline-secondary py-0 px-2 small" onclick="IdCardView.toggleAll(true)">Pilih Semua</button>
+        <button class="btn btn-xs btn-outline-secondary py-0 px-2 small" onclick="IdCardView.toggleAll(false)">Batal Semua</button>
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-hover table-compact mb-0">
+        <thead>
+          <tr><th style="width:40px;">Pilih</th><th>Foto</th><th>Nama Petugas</th><th>Status</th><th>Jabatan</th><th>ID / NIP</th></tr>
+        </thead>
+        <tbody id="idc-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<script>
+  const IdCardView = {
+    kegiatanList: [],
+
+    async load() {
+      try {
+        const res = await ApiClient.call('IDCARD_GET_INIT', {}, true, 'Memuat Daftar Kegiatan & Petugas...');
+        this.kegiatanList = res.kegiatanList || [];
+        const sel = document.getElementById('idc-kegiatan');
+        sel.innerHTML = this.kegiatanList.length
+          ? this.kegiatanList.map(k => `<option value="${UI.esc(k.kegiatan_id)}">[${UI.esc(k.nama_tim)}] ${UI.esc(k.nama_kegiatan)} (${k.petugas.length} petugas)</option>`).join('')
+          : '<option value="">Belum ada kegiatan</option>';
+        this.renderPetugasList();
+      } catch (e) {}
+    },
+
+    renderPetugasList() {
+      const kegId = document.getElementById('idc-kegiatan').value;
+      const keg = this.kegiatanList.find(k => String(k.kegiatan_id) === String(kegId));
+      const tbody = document.getElementById('idc-tbody');
+      if (!keg || !keg.petugas.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Belum ada petugas terdaftar pada kegiatan ini.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = keg.petugas.map(p => `
+        <tr>
+          <td><input class="form-check-input idc-cb" type="checkbox" value="${UI.esc(p.assign_id)}" checked></td>
+          <td>${UI.avatar(p.foto_file_id, p.nama)}</td>
+          <td class="fw-semibold">${UI.esc(p.nama)}</td>
+          <td><span class="badge ${p.tipe_petugas === 'Mitra' ? 'bg-warning-subtle text-warning-emphasis' : 'bg-primary-subtle text-primary'}">${UI.esc(p.tipe_petugas)}</span></td>
+          <td><span class="badge bg-light text-dark border">${UI.esc(p.jabatan)}</span></td>
+          <td class="small">${UI.esc(p.kode_identitas)}</td>
+        </tr>`).join('');
+    },
+
+    toggleAll(checked) {
+      document.querySelectorAll('.idc-cb').forEach(cb => { cb.checked = checked; });
+    },
+
+    getPermanentBpsLogoPng() {
+      const c = document.createElement('canvas');
+      c.width = 400;
+      c.height = 320;
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, 400, 320);
+
+      ctx.save();
+      ctx.strokeStyle = '#0093DD';
+      ctx.lineWidth = 11;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.ellipse(205, 165, 168, 86, -0.34, Math.PI * 0.52, Math.PI * 1.18);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#F7941D';
+      ctx.lineWidth = 11;
+      ctx.beginPath();
+      ctx.ellipse(205, 165, 168, 86, -0.34, -Math.PI * 0.42, Math.PI * 0.22);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = '#0093DD';
+      ctx.beginPath();
+      ctx.moveTo(82, 16); ctx.lineTo(138, 16); ctx.lineTo(122, 96); ctx.lineTo(186, 96);
+      ctx.lineTo(168, 188); ctx.lineTo(112, 188); ctx.lineTo(128, 108); ctx.lineTo(64, 108);
+      ctx.closePath(); ctx.fill();
+
+      ctx.fillStyle = '#F7941D';
+      ctx.beginPath();
+      ctx.moveTo(222, 16); ctx.lineTo(278, 16); ctx.lineTo(262, 96); ctx.lineTo(326, 96);
+      ctx.lineTo(308, 188); ctx.lineTo(252, 188); ctx.lineTo(268, 108); ctx.lineTo(204, 108);
+      ctx.closePath(); ctx.fill();
+
+      ctx.fillStyle = '#8CC63F';
+      ctx.beginPath();
+      ctx.moveTo(152, 118); ctx.lineTo(208, 118); ctx.lineTo(192, 198); ctx.lineTo(256, 198);
+      ctx.lineTo(238, 290); ctx.lineTo(182, 290); ctx.lineTo(198, 210); ctx.lineTo(134, 210);
+      ctx.closePath(); ctx.fill();
+
+      return c.toDataURL('image/png');
+    },
+
+    async generatePdf() {
+      const kegId = document.getElementById('idc-kegiatan').value;
+      const assignIds = Array.from(document.querySelectorAll('.idc-cb:checked')).map(cb => cb.value);
+      if (!kegId || !assignIds.length) return UI.toast('Pilih minimal 1 petugas terlebih dahulu.', 'warning');
+
+      try {
+        const res = await ApiClient.call('IDCARD_GET_DATA', { kegiatan_id: kegId, assign_ids: assignIds }, true, 'Menyiapkan foto & menyusun PDF A4 CR80...');
+        const layout = document.getElementById('idc-layout').value;
+        const logoPng = this.getPermanentBpsLogoPng();
+        this.buildA4Pdf(res.kegiatan, res.cards || [], layout, logoPng);
+      } catch (e) {}
+    },
+
+    buildA4Pdf(kegiatan, cards, layout, logoPng) {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const isPortrait = layout === 'PORTRAIT';
+
+      const cardW = isPortrait ? 54 : 85.6;
+      const cardH = isPortrait ? 85.6 : 54;
+      const cols = isPortrait ? 3 : 2;
+      const rows = isPortrait ? 3 : 4;
+      const perPage = cols * rows;
+
+      const gapX = isPortrait ? 8 : 10;
+      const gapY = isPortrait ? 8 : 10;
+      const marginX = (210 - (cols * cardW + (cols - 1) * gapX)) / 2;
+      const marginY = (297 - (rows * cardH + (rows - 1) * gapY)) / 2;
+
+      cards.forEach((c, idx) => {
+        if (idx > 0 && idx % perPage === 0) doc.addPage();
+        const pos = idx % perPage;
+        const col = pos % cols;
+        const row = Math.floor(pos / cols);
+        const x = marginX + col * (cardW + gapX);
+        const y = marginY + row * (cardH + gapY);
+
+        // Bingkai kartu CR80 + latar putih
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(170);
+        doc.setLineWidth(0.25);
+        doc.roundedRect(x, y, cardW, cardH, 3, 3, 'FD');
+
+        // Header Putih: 2 baris tulisan miring font besar
+        const hdrH = isPortrait ? 13.5 : 12;
+        doc.setFillColor(255, 255, 255);
+        doc.roundedRect(x + 0.2, y + 0.2, cardW - 0.4, hdrH, 3, 3, 'F');
+        doc.rect(x + 0.2, y + hdrH - 2.5, cardW - 0.4, 2.5, 'F');
+
+        try { doc.addImage(logoPng, 'PNG', x + 2.5, y + 2, isPortrait ? 8.5 : 10, isPortrait ? 6.8 : 8); } catch (e) {}
+
+        doc.setTextColor(15, 41, 66);
+        doc.setFont('helvetica', 'bolditalic');
+        doc.setFontSize(isPortrait ? 5.6 : 7.6);
+        doc.text('BADAN PUSAT STATISTIK', x + (isPortrait ? 12 : 13.8), y + (isPortrait ? 5.8 : 5.4));
+        doc.setFontSize(isPortrait ? 5.3 : 7.1);
+        doc.text('KABUPATEN TAPANULI SELATAN', x + (isPortrait ? 12 : 13.8), y + (isPortrait ? 10.3 : 9.8));
+
+        // Garis pembatas 3 warna BPS
+        const lineY = y + hdrH;
+        doc.setFillColor(0, 147, 221);  doc.rect(x + 0.3, lineY, (cardW - 0.6) / 3, 0.9, 'F');
+        doc.setFillColor(140, 198, 63); doc.rect(x + 0.3 + (cardW - 0.6) / 3, lineY, (cardW - 0.6) / 3, 0.9, 'F');
+        doc.setFillColor(247, 148, 29); doc.rect(x + 0.3 + (2 * (cardW - 0.6)) / 3, lineY, (cardW - 0.6) / 3, 0.9, 'F');
+
+        // Tulisan KARTU TANDA PENGENAL PETUGAS tepat di bawah garis, di atas nama kegiatan
+        const idTitleY = lineY + 4.3;
+        doc.setTextColor(71, 85, 105);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(isPortrait ? 5.2 : 6.4);
+        doc.text('KARTU TANDA PENGENAL PETUGAS', x + cardW / 2, idTitleY, { align: 'center' });
+
+        // Strip Nama Kegiatan tepat di bawah KARTU TANDA PENGENAL PETUGAS
+        const stripY = idTitleY + 1.5;
+        doc.setFillColor(241, 245, 249);
+        doc.rect(x + 0.2, stripY, cardW - 0.4, 5.8, 'F');
+        doc.setTextColor(15, 41, 66);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(isPortrait ? 5.8 : 6.8);
+        const kegLine = doc.splitTextToSize(String(kegiatan.nama_kegiatan || '').toUpperCase(), cardW - 4)[0];
+        doc.text(kegLine, x + cardW / 2, stripY + 3.9, { align: 'center' });
+
+        if (isPortrait) {
+          const fW = 22, fH = 28, fX = x + (cardW - fW) / 2, fY = stripY + 8;
+          doc.setDrawColor(190); doc.rect(fX, fY, fW, fH);
+          if (c.foto_data_uri) {
+            try { doc.addImage(c.foto_data_uri, c.foto_data_uri.includes('png') ? 'PNG' : 'JPEG', fX + 0.4, fY + 0.4, fW - 0.8, fH - 0.8); } catch (e) {}
+          } else {
+            doc.setTextColor(150); doc.setFontSize(6.5); doc.text('PAS FOTO', x + cardW / 2, fY + 15, { align: 'center' });
+          }
+
+          doc.setTextColor(15, 41, 66); doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
+          const nLines = doc.splitTextToSize(String(c.nama || '-'), cardW - 6).slice(0, 2);
+          doc.text(nLines, x + cardW / 2, fY + fH + 5.5, { align: 'center' });
+
+          const bY = fY + fH + (nLines.length > 1 ? 11.5 : 8.5);
+          doc.setFillColor(29, 111, 165); doc.roundedRect(x + 9, bY, cardW - 18, 5, 1.2, 1.2, 'F');
+          doc.setTextColor(255); doc.setFontSize(6.2);
+          doc.text(`${c.jabatan} • ${c.tipe_petugas}`.toUpperCase(), x + cardW / 2, bY + 3.4, { align: 'center' });
+
+          doc.setTextColor(70); doc.setFont('helvetica', 'normal'); doc.setFontSize(6.4);
+          doc.text(`ID/NIP: ${c.kode_identitas || '-'}`, x + cardW / 2, bY + 9.2, { align: 'center' });
+        } else {
+          const fW = 21, fH = 26, fX = x + 3.5, fY = stripY + 8;
+          doc.setDrawColor(190); doc.rect(fX, fY, fW, fH);
+          if (c.foto_data_uri) {
+            try { doc.addImage(c.foto_data_uri, c.foto_data_uri.includes('png') ? 'PNG' : 'JPEG', fX + 0.4, fY + 0.4, fW - 0.8, fH - 0.8); } catch (e) {}
+          } else {
+            doc.setTextColor(150); doc.setFontSize(6.5); doc.text('PAS FOTO', fX + fW / 2, fY + 13.5, { align: 'center' });
+          }
+
+          const tx = x + 27.5;
+          doc.setTextColor(15, 41, 66); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.8);
+          const nLines = doc.splitTextToSize(String(c.nama || '-'), cardW - 30).slice(0, 2);
+          doc.text(nLines, tx, fY + 4);
+
+          const bY = fY + (nLines.length > 1 ? 10.5 : 7);
+          doc.setFillColor(29, 111, 165); doc.roundedRect(tx, bY, 33, 5, 1.2, 1.2, 'F');
+          doc.setTextColor(255); doc.setFontSize(6.5);
+          doc.text(`${c.jabatan} • ${c.tipe_petugas}`.toUpperCase(), tx + 16.5, bY + 3.4, { align: 'center' });
+
+          doc.setTextColor(70); doc.setFont('helvetica', 'normal'); doc.setFontSize(6.8);
+          doc.text(`ID/NIP : ${c.kode_identitas || '-'}`, tx, bY + 9.5);
+        }
+
+        doc.setTextColor(130); doc.setFontSize(5.4);
+        doc.text(`Periode: ${kegiatan.periode || '-'}`, x + cardW - 2.5, y + cardH - 2, { align: 'right' });
+      });
+
+      doc.save(`ID_Card_CR80_${layout}_${String(kegiatan.nama_kegiatan || 'Petugas').replace(/\s+/g, '_')}.pdf`);
+      UI.toast(`PDF ID Card Standar CR80 (${cards.length} petugas) berhasil diunduh.`, 'success');
+    }
+  };
+</script>

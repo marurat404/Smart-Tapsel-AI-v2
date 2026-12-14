@@ -1,0 +1,593 @@
+const MonitoringController = {
+  GLOBAL_TAHAP_KEY: '__GLOBAL_TEMPLATE__',
+
+  handle(action, sessionUser, payload) {
+    switch (action) {
+      case 'MON_GET_INIT':        return this.getInitData(sessionUser);
+      case 'MON_GET_DETAIL':      return this.getKegiatanDetail(sessionUser, payload);
+      case 'MON_KEGIATAN_SAVE':   return this.saveKegiatan(sessionUser, payload);
+      case 'MON_KEGIATAN_DELETE': return this.deleteKegiatan(sessionUser, payload);
+      case 'MON_TAHAP_SAVE':      return this.saveTahap(sessionUser, payload);
+      case 'MON_TAHAP_DELETE':    return this.deleteTahap(sessionUser, payload);
+      case 'MON_SUB_SAVE':        return this.saveSubKegiatan(sessionUser, payload);
+      case 'MON_SUB_DELETE':      return this.deleteSubKegiatan(sessionUser, payload);
+      case 'MON_PETUGAS_SAVE':    return this.savePetugas(sessionUser, payload);
+      case 'MON_PETUGAS_DELETE':  return this.deletePetugas(sessionUser, payload);
+      case 'MON_HONOR_SAVE':      return this.saveHonorConfig(sessionUser, payload);
+      case 'MON_TEMPLATE_SAVE':   return TemplateService.saveTemplate(sessionUser, payload);
+      case 'MON_TEMPLATE_DELETE': return TemplateService.deleteTemplate(sessionUser, payload);
+      default:
+        throw { code: 404, message: `Action Monitoring '${action}' tidak ditemukan.` };
+    }
+  },
+
+  canCreateKegiatanForTim_(sessionUser, timId) {
+    if ([Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN].includes(sessionUser.role)) return true;
+    const myId = String(sessionUser.pegawai_id || '').trim();
+    if (!myId || !timId) return false;
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    const tim = timList.find(t => String(t.tim_id) === String(timId));
+    return Boolean(tim && String(tim.ketua_tim_id).trim() === myId);
+  },
+
+  getKetuaTimIdsForUser_(sessionUser) {
+    const myId = String(sessionUser.pegawai_id || '').trim();
+    if (!myId) return [];
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    return timList
+      .filter(t => String(t.ketua_tim_id).trim() === myId)
+      .map(t => String(t.tim_id));
+  },
+
+  ensureGlobalTahapTemplate_() {
+    const all = SheetRepository.getAll(Config.SHEETS.TAHAP, false);
+    let globals = all
+      .filter(t => String(t.kegiatan_id) === this.GLOBAL_TAHAP_KEY && (t.status_aktif === true || String(t.status_aktif).toUpperCase() === 'TRUE' || t.status_aktif === ''))
+      .sort((a, b) => (Number(a.urutan) || 0) - (Number(b.urutan) || 0));
+
+    if (!globals.length) {
+      const seeded = Config.DEFAULT_TAHAPAN.map(d => ({
+        tahap_id: SheetRepository.generateId('THP'),
+        kegiatan_id: this.GLOBAL_TAHAP_KEY,
+        urutan: d.urutan,
+        nama_tahap: d.nama_tahap,
+        tipe_tahap: d.tipe_tahap,
+        status_aktif: true
+      }));
+      SheetRepository.insertBatch(Config.SHEETS.TAHAP, seeded);
+      globals = seeded;
+    }
+    return globals;
+  },
+
+  ensureTahapForKegiatan_(kegiatanId) {
+    let all = [];
+    try { all = SheetRepository.getAll(Config.SHEETS.TAHAP, false); } catch (e) {
+      return Config.DEFAULT_TAHAPAN.map((d, i) => Object.assign({ tahap_id: 'DEF-' + i, kegiatan_id: kegiatanId }, d));
+    }
+
+    let list = all
+      .filter(t => String(t.kegiatan_id) === String(kegiatanId) && (t.status_aktif === true || String(t.status_aktif).toUpperCase() === 'TRUE' || t.status_aktif === ''))
+      .sort((a, b) => (Number(a.urutan) || 0) - (Number(b.urutan) || 0));
+
+    if (!list.length) {
+      const blueprint = this.ensureGlobalTahapTemplate_();
+      const cloned = blueprint.map(b => ({
+        tahap_id: SheetRepository.generateId('THP'),
+        kegiatan_id: kegiatanId,
+        urutan: Number(b.urutan) || 1,
+        nama_tahap: b.nama_tahap,
+        tipe_tahap: b.tipe_tahap,
+        status_aktif: true
+      }));
+      SheetRepository.insertBatch(Config.SHEETS.TAHAP, cloned);
+      list = cloned;
+    }
+    return list;
+  },
+
+  getInitData(sessionUser) {
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    const kegiatanList = SheetRepository.getAll(Config.SHEETS.KEGIATAN, false);
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+    const mitraList = SheetRepository.getAll(Config.SHEETS.MITRA, true);
+    const templates = TemplateService.getAllTemplates();
+
+    const pegMap = {};
+    pegawaiList.forEach(p => { pegMap[p.pegawai_id] = p.nama_lengkap; });
+
+    const timEnriched = timList.map(t => Object.assign({}, t, { nama_ketua: pegMap[t.ketua_tim_id] || '-' }));
+    const timMap = {};
+    timEnriched.forEach(t => { timMap[t.tim_id] = t; });
+
+    const kegiatanEnriched = kegiatanList.map(k => {
+      const tim = timMap[k.tim_id] || {};
+      return Object.assign({}, k, {
+        nama_tim: tim.nama_tim || '-',
+        ketua_tim_id: tim.ketua_tim_id || '',
+        nama_ketua_tim: tim.nama_ketua || '-',
+        nama_pj: pegMap[k.pj_id] || '-'
+      });
+    });
+
+    const now = new Date();
+    const honorDefault = HonorService.getHonorConfig(now.getFullYear(), now.getMonth() + 1);
+    const isAdmin = [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN].includes(sessionUser.role);
+    const ketuaTimIds = this.getKetuaTimIdsForUser_(sessionUser);
+
+    const sortedPegawai = pegawaiList
+      .filter(p => p.status_aktif === true || String(p.status_aktif).toUpperCase() === 'TRUE')
+      .map(p => ({ id: p.pegawai_id, nip: p.nip_baru, nama: p.nama_lengkap, jabatan: p.jabatan || '' }))
+      .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' }));
+
+    const sortedMitra = mitraList
+      .filter(m => m.status_aktif === true || String(m.status_aktif).toUpperCase() === 'TRUE')
+      .map(m => ({ id: m.mitra_id, nama: m.nama_mitra, bintang: Number(m.bintang) || 0, kecamatan: m.kecamatan_asal || '' }))
+      .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' }));
+
+    return {
+      currentUser: sessionUser,
+      isAdmin: isAdmin,
+      canCreateKegiatan: isAdmin || ketuaTimIds.length > 0,
+      ketuaTimIds: ketuaTimIds,
+      timList: timEnriched,
+      kegiatanList: kegiatanEnriched,
+      pegawaiOptions: sortedPegawai,
+      mitraOptions: sortedMitra,
+      templates: templates,
+      defaultHonorConfig: honorDefault
+    };
+  },
+
+  getKegiatanDetail(sessionUser, payload) {
+    const kegiatanId = payload.kegiatan_id;
+    if (!kegiatanId) throw { code: 400, message: 'kegiatan_id wajib diisi.' };
+
+    const kegiatan = SheetRepository.getAll(Config.SHEETS.KEGIATAN, false)
+      .find(k => String(k.kegiatan_id) === String(kegiatanId));
+    if (!kegiatan) throw { code: 404, message: 'Kegiatan tidak ditemukan.' };
+
+    const tahapList = this.ensureTahapForKegiatan_(kegiatanId);
+    const tim = SheetRepository.getAll(Config.SHEETS.TIM, true)
+      .find(t => String(t.tim_id) === String(kegiatan.tim_id)) || {};
+
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+    const mitraList = SheetRepository.getAll(Config.SHEETS.MITRA, true);
+    const pegMap = {};
+    pegawaiList.forEach(p => { pegMap[p.pegawai_id] = p; });
+    const mitMap = {};
+    mitraList.forEach(m => { mitMap[m.mitra_id] = m; });
+
+    let canManageKegiatan = false;
+    try {
+      AuthMiddleware.requireSubKegiatanAccess(sessionUser, kegiatanId, null);
+      canManageKegiatan = true;
+    } catch (e) { canManageKegiatan = false; }
+
+    const myId = String(sessionUser.pegawai_id || '');
+
+    const subList = SheetRepository.getAll(Config.SHEETS.SUB_KEGIATAN, false)
+      .filter(s => String(s.kegiatan_id) === String(kegiatanId))
+      .map(s => {
+        const prog = Config.computeProgress(s.target, s.realisasi);
+        const st = Config.computeStatus(s.target, s.realisasi, s.tgl_akhir);
+        const canEditRow = canManageKegiatan || (myId && String(s.pic_id) === myId);
+        return Object.assign({}, s, {
+          nama_pic: (pegMap[s.pic_id] && pegMap[s.pic_id].nama_lengkap) || '-',
+          progress_persen: prog,
+          status: st,
+          can_edit: canEditRow
+        });
+      });
+
+    const tahun = Number(kegiatan.tahun) || new Date().getFullYear();
+    const bulan = Number(kegiatan.bulan) || (new Date().getMonth() + 1);
+    const honorConfig = HonorService.getHonorConfig(tahun, bulan);
+    const mitraHonorMap = HonorService.getMitraHonorMapByPeriode(tahun, bulan);
+
+    const petugasList = SheetRepository.getAll(Config.SHEETS.PETUGAS_MONITORING, false)
+      .filter(p => String(p.kegiatan_id) === String(kegiatanId))
+      .map(p => {
+        const isMitra = p.tipe_petugas === 'Mitra';
+        const ref = isMitra ? (mitMap[p.ref_petugas_id] || {}) : (pegMap[p.ref_petugas_id] || {});
+        const prog = Config.computeProgress(p.target, p.realisasi);
+        const st = Config.computeStatus(p.target, p.realisasi, p.tgl_akhir);
+
+        let totalHonorBulanIni = 0;
+        let jumlahKegiatanBulanIni = 1;
+        if (isMitra) {
+          const hMap = (Number(p.periode_tahun) === tahun && Number(p.periode_bulan) === bulan)
+            ? mitraHonorMap
+            : HonorService.getMitraHonorMapByPeriode(p.periode_tahun, p.periode_bulan);
+          const entry = hMap[String(p.ref_petugas_id)];
+          if (entry) {
+            totalHonorBulanIni = entry.total;
+            jumlahKegiatanBulanIni = entry.rincian.length;
+          }
+        }
+
+        return Object.assign({}, p, {
+          nama_petugas: isMitra ? (ref.nama_mitra || p.ref_petugas_id) : (ref.nama_lengkap || p.ref_petugas_id),
+          bintang: isMitra ? (Number(ref.bintang) || 0) : 0,
+          progress_persen: prog,
+          status: st,
+          total_honor_bulan_ini: totalHonorBulanIni,
+          jumlah_kegiatan_bulan_ini: jumlahKegiatanBulanIni
+        });
+      });
+
+    const allItems = subList.concat(petugasList);
+    const totalItem = allItems.length;
+    const selesaiCount = allItems.filter(i => i.status === 'Selesai').length;
+    const avgProgress = totalItem > 0
+      ? Math.round(allItems.reduce((sum, i) => sum + (Number(i.progress_persen) || 0), 0) / totalItem)
+      : 0;
+
+    return {
+      kegiatan: Object.assign({}, kegiatan, {
+        nama_tim: tim.nama_tim || '-',
+        nama_ketua_tim: (pegMap[tim.ketua_tim_id] && pegMap[tim.ketua_tim_id].nama_lengkap) || '-',
+        nama_pj: (pegMap[kegiatan.pj_id] && pegMap[kegiatan.pj_id].nama_lengkap) || '-'
+      }),
+      tahapList: tahapList,
+      summary: { total_item: totalItem, selesai_count: selesaiCount, avg_progress: avgProgress },
+      canManageKegiatan: canManageKegiatan,
+      subKegiatan: subList,
+      petugasMonitoring: petugasList,
+      honorInfo: { tahun, bulan, honor_maksimal: honorConfig.honor_maksimal, mitraHonorMap }
+    };
+  },
+
+  saveTahap(sessionUser, payload) {
+    const { tahap_id, kegiatan_id, urutan, nama_tahap, tipe_tahap } = payload;
+    if (!kegiatan_id || !nama_tahap) throw { code: 400, message: 'Kegiatan dan Nama Tahap wajib diisi.' };
+    AuthMiddleware.requireSubKegiatanAccess(sessionUser, kegiatan_id, null);
+
+    const cleanNama = String(nama_tahap).trim();
+    const tipe = tipe_tahap === 'PETUGAS_MONITORING' ? 'PETUGAS_MONITORING' : 'SUB_KEGIATAN';
+    const urutNum = Number(urutan) || 1;
+    const syncToFuture = payload.apply_to_future !== false;
+
+    return SheetRepository.withScriptLock(() => {
+      this.ensureTahapForKegiatan_(kegiatan_id);
+      const globals = this.ensureGlobalTahapTemplate_();
+
+      const rowData = {
+        kegiatan_id: kegiatan_id,
+        urutan: urutNum,
+        nama_tahap: cleanNama,
+        tipe_tahap: tipe,
+        status_aktif: true
+      };
+
+      if (tahap_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.TAHAP, 'tahap_id', tahap_id, rowData);
+        const oldNama = String(res.before.nama_tahap || '');
+
+        if (oldNama && oldNama !== cleanNama) {
+          const subs = SheetRepository.getAll(Config.SHEETS.SUB_KEGIATAN, false);
+          subs.forEach(s => {
+            if (String(s.kegiatan_id) === String(kegiatan_id) && String(s.tahap) === oldNama) {
+              SheetRepository.updateById(Config.SHEETS.SUB_KEGIATAN, 'sub_id', s.sub_id, { tahap: cleanNama });
+            }
+          });
+          TemplateService.renameTahapInTemplates(oldNama, cleanNama);
+        }
+
+        if (syncToFuture) {
+          const matchGlobal = globals.find(g => String(g.nama_tahap).trim() === oldNama);
+          if (matchGlobal) {
+            SheetRepository.updateById(Config.SHEETS.TAHAP, 'tahap_id', matchGlobal.tahap_id, {
+              urutan: urutNum, nama_tahap: cleanNama, tipe_tahap: tipe
+            });
+          }
+        }
+
+        AuditService.record({
+          user: sessionUser, modul: 'TAHAP_KEGIATAN', aksi: 'UPDATE', targetId: tahap_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengubah tahap '${oldNama}' menjadi '${cleanNama}'.`
+        });
+        return res.after;
+      } else {
+        const created = Object.assign({ tahap_id: SheetRepository.generateId('THP') }, rowData);
+        SheetRepository.insert(Config.SHEETS.TAHAP, created);
+
+        if (syncToFuture && !globals.some(g => String(g.nama_tahap).trim().toLowerCase() === cleanNama.toLowerCase())) {
+          SheetRepository.insert(Config.SHEETS.TAHAP, {
+            tahap_id: SheetRepository.generateId('THP'),
+            kegiatan_id: this.GLOBAL_TAHAP_KEY,
+            urutan: urutNum, nama_tahap: cleanNama, tipe_tahap: tipe, status_aktif: true
+          });
+        }
+
+        AuditService.record({
+          user: sessionUser, modul: 'TAHAP_KEGIATAN', aksi: 'CREATE', targetId: created.tahap_id, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambah tahap '${cleanNama}'.`
+        });
+        return created;
+      }
+    });
+  },
+
+  deleteTahap(sessionUser, payload) {
+    const { tahap_id, kegiatan_id } = payload;
+    if (!tahap_id || !kegiatan_id) throw { code: 400, message: 'tahap_id dan kegiatan_id wajib diisi.' };
+    AuthMiddleware.requireSubKegiatanAccess(sessionUser, kegiatan_id, null);
+
+    return SheetRepository.withScriptLock(() => {
+      const existing = this.ensureTahapForKegiatan_(kegiatan_id);
+      if (existing.length <= 1) throw { code: 400, message: 'Minimal harus tersisa 1 tahap pada kegiatan ini.' };
+
+      const del = SheetRepository.deleteById(Config.SHEETS.TAHAP, 'tahap_id', tahap_id);
+
+      if (payload.apply_to_future !== false && del && del.nama_tahap) {
+        const globals = this.ensureGlobalTahapTemplate_();
+        if (globals.length > 1) {
+          const matchGlobal = globals.find(g => String(g.nama_tahap).trim() === String(del.nama_tahap).trim());
+          if (matchGlobal) SheetRepository.deleteById(Config.SHEETS.TAHAP, 'tahap_id', matchGlobal.tahap_id);
+        }
+      }
+
+      AuditService.record({
+        user: sessionUser, modul: 'TAHAP_KEGIATAN', aksi: 'DELETE', targetId: tahap_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus tahap '${del.nama_tahap || tahap_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  saveKegiatan(sessionUser, payload) {
+    const { kegiatan_id, tim_id, nama_kegiatan, pj_id, tahun, bulan, tgl_mulai, tgl_akhir, auto_generate_sub } = payload;
+    if (!tim_id || !nama_kegiatan || !pj_id) throw { code: 400, message: 'Tim, Nama Kegiatan, dan PJ wajib diisi.' };
+
+    if (!this.canCreateKegiatanForTim_(sessionUser, tim_id)) {
+      throw { code: 403, message: 'Akses ditolak. Hanya Super Admin, Admin, atau Ketua Tim pada tim ini yang dapat menambah/mengubah kegiatan.' };
+    }
+
+    const rowData = {
+      tim_id, nama_kegiatan: String(nama_kegiatan).trim(), pj_id,
+      tahun: Number(tahun) || new Date().getFullYear(),
+      bulan: Number(bulan) || (new Date().getMonth() + 1),
+      tgl_mulai: tgl_mulai || '', tgl_akhir: tgl_akhir || '',
+      auto_generate_sub: Boolean(auto_generate_sub), status: 'Belum Mulai'
+    };
+
+    return SheetRepository.withScriptLock(() => {
+      if (kegiatan_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.KEGIATAN, 'kegiatan_id', kegiatan_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'KEGIATAN', aksi: 'UPDATE', targetId: kegiatan_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengubah kegiatan '${rowData.nama_kegiatan}'.`
+        });
+        return { kegiatan: res.after, generatedSubCount: 0 };
+      } else {
+        const newKeg = Object.assign({ kegiatan_id: SheetRepository.generateId('KEG'), created_at: SheetRepository.nowTimestamp() }, rowData);
+        SheetRepository.insert(Config.SHEETS.KEGIATAN, newKeg);
+
+        const tahapList = this.ensureTahapForKegiatan_(newKeg.kegiatan_id);
+        let generated = [];
+        if (newKeg.auto_generate_sub) {
+          generated = TemplateService.autoGenerateForKegiatan(newKeg, tahapList);
+        }
+
+        AuditService.record({
+          user: sessionUser, modul: 'KEGIATAN', aksi: 'CREATE', targetId: newKeg.kegiatan_id,
+          after: { kegiatan: newKeg, tahapCount: tahapList.length, generatedSubCount: generated.length },
+          keterangan: `${sessionUser.nama_lengkap} menambahkan kegiatan baru '${newKeg.nama_kegiatan}'.`
+        });
+        return { kegiatan: newKeg, generatedSubCount: generated.length };
+      }
+    });
+  },
+
+  deleteKegiatan(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN]);
+    return SheetRepository.withScriptLock(() => {
+      const deleted = SheetRepository.deleteById(Config.SHEETS.KEGIATAN, 'kegiatan_id', payload.kegiatan_id);
+      AuditService.record({
+        user: sessionUser, modul: 'KEGIATAN', aksi: 'DELETE', targetId: payload.kegiatan_id, before: deleted,
+        keterangan: `${sessionUser.nama_lengkap} menghapus kegiatan '${deleted.nama_kegiatan || payload.kegiatan_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  saveSubKegiatan(sessionUser, payload) {
+    const { sub_id, kegiatan_id, tahap, nama_sub, pic_id, tgl_mulai, tgl_akhir, target, realisasi, link_drive } = payload;
+    if (!kegiatan_id || !tahap || !nama_sub) throw { code: 400, message: 'Kegiatan, Tahap, dan Nama Sub-Kegiatan wajib diisi.' };
+    AuthMiddleware.requireSubKegiatanAccess(sessionUser, kegiatan_id, sub_id || null);
+
+    const cleanTahap = String(tahap).trim();
+    const cleanNama = String(nama_sub).trim();
+
+    return SheetRepository.withScriptLock(() => {
+      const existingSubs = SheetRepository.getAll(Config.SHEETS.SUB_KEGIATAN, false);
+      const dupSub = existingSubs.find(s =>
+        String(s.kegiatan_id) === String(kegiatan_id) &&
+        String(s.tahap).trim().toLowerCase() === cleanTahap.toLowerCase() &&
+        String(s.nama_sub).trim().toLowerCase() === cleanNama.toLowerCase() &&
+        String(s.sub_id) !== String(sub_id || '')
+      );
+      if (dupSub) {
+        throw {
+          code: 409,
+          message: `Duplikat sub-kegiatan! '${cleanNama}' sudah ada pada '${cleanTahap}' di kegiatan ini.`
+        };
+      }
+
+      const t = Math.max(0, Number(target) || 0);
+      const r = Math.max(0, Number(realisasi) || 0);
+      const now = SheetRepository.nowTimestamp();
+
+      const rowData = {
+        kegiatan_id, tahap: cleanTahap, nama_sub: cleanNama,
+        pic_id: pic_id || sessionUser.pegawai_id || '',
+        tgl_mulai: tgl_mulai || '', tgl_akhir: tgl_akhir || '',
+        target: t, realisasi: r,
+        progress_persen: Config.computeProgress(t, r),
+        status: Config.computeStatus(t, r, tgl_akhir),
+        link_drive: String(link_drive || '').trim(),
+        updated_at: now
+      };
+
+      if (sub_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.SUB_KEGIATAN, 'sub_id', sub_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'SUB_KEGIATAN', aksi: 'UPDATE', targetId: sub_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengupdate sub-kegiatan '${cleanNama}' (Realisasi: ${r}/${t}, Status: ${rowData.status}).`
+        });
+        return res.after;
+      } else {
+        const created = Object.assign({ sub_id: SheetRepository.generateId('SUB'), created_at: now }, rowData);
+        SheetRepository.insert(Config.SHEETS.SUB_KEGIATAN, created);
+
+        if (payload.save_as_template !== false) {
+          TemplateService.ensureSubTemplateExists(cleanTahap, cleanNama);
+        }
+
+        AuditService.record({
+          user: sessionUser, modul: 'SUB_KEGIATAN', aksi: 'CREATE', targetId: created.sub_id, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambahkan sub-kegiatan '${cleanNama}' pada ${cleanTahap}.`
+        });
+        return created;
+      }
+    });
+  },
+
+  deleteSubKegiatan(sessionUser, payload) {
+    AuthMiddleware.requireSubKegiatanAccess(sessionUser, payload.kegiatan_id, payload.sub_id);
+    return SheetRepository.withScriptLock(() => {
+      const deleted = SheetRepository.deleteById(Config.SHEETS.SUB_KEGIATAN, 'sub_id', payload.sub_id);
+      AuditService.record({
+        user: sessionUser, modul: 'SUB_KEGIATAN', aksi: 'DELETE', targetId: payload.sub_id, before: deleted,
+        keterangan: `${sessionUser.nama_lengkap} menghapus sub-kegiatan '${deleted.nama_sub || payload.sub_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  savePetugas(sessionUser, payload) {
+    const {
+      assign_id, kegiatan_id, tipe_petugas, ref_petugas_id, jabatan,
+      tgl_mulai, tgl_akhir, target, realisasi, periode_tahun, periode_bulan, honor_kegiatan
+    } = payload;
+
+    if (!kegiatan_id || !tipe_petugas || !ref_petugas_id) {
+      throw { code: 400, message: 'Kegiatan, Status Petugas, dan Nama Petugas wajib diisi.' };
+    }
+    AuthMiddleware.requireSubKegiatanAccess(sessionUser, kegiatan_id, null);
+
+    const tahun = Number(periode_tahun) || new Date().getFullYear();
+    const bulan = Number(periode_bulan) || (new Date().getMonth() + 1);
+    const nomHonor = tipe_petugas === 'Mitra' ? Math.max(0, Number(honor_kegiatan) || 0) : 0;
+    const t = Math.max(0, Number(target) || 0);
+    const r = Math.max(0, Number(realisasi) || 0);
+    const now = SheetRepository.nowTimestamp();
+
+    return SheetRepository.withScriptLock(() => {
+      const existingAll = SheetRepository.getAll(Config.SHEETS.PETUGAS_MONITORING, false);
+
+      const duplicateInKegiatan = existingAll.find(p =>
+        String(p.kegiatan_id) === String(kegiatan_id) &&
+        String(p.tipe_petugas) === String(tipe_petugas) &&
+        String(p.ref_petugas_id) === String(ref_petugas_id) &&
+        String(p.assign_id) !== String(assign_id || '')
+      );
+      if (duplicateInKegiatan) {
+        throw {
+          code: 409,
+          message: 'Petugas ini sudah terdaftar pada kegiatan yang sama. Satu petugas tidak boleh ditambahkan lebih dari 1 kali pada kegiatan yang sama.'
+        };
+      }
+
+      let honorCheck = null;
+      if (tipe_petugas === 'Mitra') {
+        honorCheck = HonorService.validateMitraHonor({
+          idMitra: ref_petugas_id, periodeTahun: tahun, periodeBulan: bulan,
+          honorBaru: nomHonor, excludeAssignId: assign_id || null
+        });
+      }
+
+      const rowData = {
+        kegiatan_id, tipe_petugas, ref_petugas_id,
+        jabatan: jabatan || 'PPL',
+        tgl_mulai: tgl_mulai || '', tgl_akhir: tgl_akhir || '',
+        target: t, realisasi: r,
+        progress_persen: Config.computeProgress(t, r),
+        status: Config.computeStatus(t, r, tgl_akhir),
+        periode_tahun: tahun, periode_bulan: bulan,
+        honor_kegiatan: nomHonor, updated_at: now
+      };
+
+      if (assign_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.PETUGAS_MONITORING, 'assign_id', assign_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'PETUGAS_MONITORING', aksi: 'UPDATE', targetId: assign_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengupdate data petugas (${tipe_petugas} ${jabatan}) pada kegiatan ${kegiatan_id}.`
+        });
+        return { record: res.after, honorCheck };
+      } else {
+        const created = Object.assign({ assign_id: SheetRepository.generateId('ASG'), created_at: now }, rowData);
+        SheetRepository.insert(Config.SHEETS.PETUGAS_MONITORING, created);
+        AuditService.record({
+          user: sessionUser, modul: 'PETUGAS_MONITORING', aksi: 'CREATE', targetId: created.assign_id, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambahkan petugas ${tipe_petugas} (${jabatan}) ke kegiatan ${kegiatan_id}.`
+        });
+        return { record: created, honorCheck };
+      }
+    });
+  },
+
+  deletePetugas(sessionUser, payload) {
+    AuthMiddleware.requireSubKegiatanAccess(sessionUser, payload.kegiatan_id, null);
+    return SheetRepository.withScriptLock(() => {
+      const deleted = SheetRepository.deleteById(Config.SHEETS.PETUGAS_MONITORING, 'assign_id', payload.assign_id);
+      AuditService.record({
+        user: sessionUser, modul: 'PETUGAS_MONITORING', aksi: 'DELETE', targetId: payload.assign_id, before: deleted,
+        keterangan: `${sessionUser.nama_lengkap} menghapus petugas dari kegiatan ${payload.kegiatan_id}.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  saveHonorConfig(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const tahun = Number(payload.tahun) || new Date().getFullYear();
+    const bulan = Number(payload.bulan) || (new Date().getMonth() + 1);
+    const honorMax = Math.max(0, Number(payload.honor_maksimal) || 0);
+    if (honorMax <= 0) throw { code: 400, message: 'Nominal Honor Maksimal harus lebih dari 0.' };
+
+    return SheetRepository.withScriptLock(() => {
+      const configs = SheetRepository.getAll(Config.SHEETS.CONFIG_HONOR, false);
+      const existing = configs.find(c => Number(c.tahun) === tahun && Number(c.bulan) === bulan);
+      const now = SheetRepository.nowTimestamp();
+
+      if (existing) {
+        const res = SheetRepository.updateById(Config.SHEETS.CONFIG_HONOR, 'config_id', existing.config_id, {
+          honor_maksimal: honorMax, updated_by: sessionUser.nip_baru, updated_at: now
+        });
+        AuditService.record({
+          user: sessionUser, modul: 'CONFIG_HONOR', aksi: 'UPDATE', targetId: existing.config_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengubah plafon honor maksimal (${bulan}/${tahun}) menjadi Rp ${honorMax.toLocaleString('id-ID')}.`
+        });
+        return res.after;
+      } else {
+        const created = {
+          config_id: `CFG-${tahun}-${String(bulan).padStart(2, '0')}`,
+          tahun, bulan, honor_maksimal: honorMax, updated_by: sessionUser.nip_baru, updated_at: now
+        };
+        SheetRepository.insert(Config.SHEETS.CONFIG_HONOR, created);
+        AuditService.record({
+          user: sessionUser, modul: 'CONFIG_HONOR', aksi: 'CREATE', targetId: created.config_id, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menetapkan plafon honor (${bulan}/${tahun}) sebesar Rp ${honorMax.toLocaleString('id-ID')}.`
+        });
+        return created;
+      }
+    });
+  }
+};

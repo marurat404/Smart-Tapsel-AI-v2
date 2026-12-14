@@ -1,0 +1,332 @@
+const DocumentController = {
+
+  handle(action, sessionUser, payload) {
+    switch (action) {
+      case 'DOC_LIST_LAPORAN':        return this.listLaporan(sessionUser);
+      case 'DOC_GET_COMPLIANCE_STATS':return this.getComplianceStats(sessionUser);
+      case 'DOC_UPLOAD_LAPORAN':      return this.uploadLaporan(sessionUser, payload);
+      case 'DOC_DELETE_LAPORAN':      return this.deleteLaporan(sessionUser, payload);
+      case 'DOC_LIST_ALBUM':          return this.listAlbum(sessionUser);
+      case 'DOC_UPLOAD_ALBUM':        return this.uploadAlbum(sessionUser, payload);
+      case 'DOC_DELETE_ALBUM':        return this.deleteAlbum(sessionUser, payload);
+      case 'DOC_GET_IMAGE_PROXY':     return { dataUri: DriveService.getImageBase64Cached(payload.file_id) };
+      case 'IDCARD_GET_INIT':         return this.getIdCardInit(sessionUser);
+      case 'IDCARD_GET_DATA':         return this.getIdCardData(sessionUser, payload);
+      default:
+        throw { code: 404, message: `Action Dokumen '${action}' tidak dikenali.` };
+    }
+  },
+
+  isAdmin_(user) {
+    return [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN].includes(user.role);
+  },
+
+  formatNamaLaporan_(r) {
+    const blnMap = ['', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    if (r.jenis_laporan === 'SKP Triwulan') {
+      return `SKP Triwulan ${r.triwulan || '-'} Tahun ${r.tahun || '-'}`;
+    }
+    if (r.jenis_laporan === 'Laporan Aktivitas') {
+      const namaBln = blnMap[Number(r.bulan)] || `Bulan ${r.bulan || '-'}`;
+      return `Laporan Aktivitas ${namaBln} ${r.tahun || '-'}`;
+    }
+    return `${r.jenis_laporan || 'Laporan'} Tahun ${r.tahun || '-'}`;
+  },
+
+  getComplianceStats(sessionUser) {
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true)
+      .filter(p => p.status_aktif === true || String(p.status_aktif).toUpperCase() === 'TRUE')
+      .map(p => ({ id: p.pegawai_id, nama: p.nama_lengkap }))
+      .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' }));
+
+    const laps = SheetRepository.getAll(Config.SHEETS.UPLOAD_LAPORAN, false);
+    const totalPegawai = pegawaiList.length;
+    const jenisList = ['SKP Triwulan', 'SKP Penetapan', 'SKP Penilaian', 'Laporan Tahunan', 'Laporan Aktivitas'];
+
+    let totalSudah = 0;
+    let totalBelum = 0;
+
+    const perJenis = jenisList.map(j => {
+      const matched = laps.filter(l => l.jenis_laporan === j);
+      const pegIdsDone = new Set(matched.map(l => String(l.pegawai_id)));
+      const namesDone = new Set(matched.map(l => String(l.uploaded_by || '').trim()).filter(Boolean));
+
+      const sudah = [];
+      const belum = [];
+
+      pegawaiList.forEach(p => {
+        const isDone = pegIdsDone.has(String(p.id)) || namesDone.has(String(p.nama || '').trim());
+        if (isDone) sudah.push(p.nama);
+        else belum.push(p.nama);
+      });
+
+      const jmlSudah = sudah.length;
+      const jmlBelum = Math.max(0, totalPegawai - jmlSudah);
+      totalSudah += jmlSudah;
+      totalBelum += jmlBelum;
+
+      return {
+        jenis_laporan: j,
+        total_pegawai: totalPegawai,
+        jumlah_sudah: jmlSudah,
+        jumlah_belum: jmlBelum,
+        daftar_sudah: sudah,
+        daftar_belum: belum
+      };
+    });
+
+    return {
+      total_pegawai: totalPegawai,
+      total_sudah: totalSudah,
+      total_belum: totalBelum,
+      per_jenis: perJenis
+    };
+  },
+
+  listLaporan(sessionUser) {
+    const list = SheetRepository.getAll(Config.SHEETS.UPLOAD_LAPORAN, false);
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+    const pegMap = {};
+    pegawaiList.forEach(p => { pegMap[p.pegawai_id] = p.nama_lengkap; });
+
+    const enriched = list.slice().reverse().map(r => {
+      const namaPeg = pegMap[r.pegawai_id] || r.uploaded_by || '-';
+      const namaLap = this.formatNamaLaporan_(r);
+      return Object.assign({}, r, {
+        nama_laporan_lengkap: namaLap,
+        nama_pegawai: namaPeg,
+        nama_file_format: `${namaPeg}-${namaLap}`,
+        can_delete: this.isAdmin_(sessionUser) || String(r.pegawai_id) === String(sessionUser.pegawai_id)
+      });
+    });
+
+    const sortedPegOpts = pegawaiList
+      .filter(p => p.status_aktif === true || String(p.status_aktif).toUpperCase() === 'TRUE')
+      .map(p => ({ id: p.pegawai_id, nama: p.nama_lengkap }))
+      .sort((a, b) => String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' }));
+
+    return {
+      isAdmin: this.isAdmin_(sessionUser),
+      currentPegawaiId: sessionUser.pegawai_id,
+      pegawaiOptions: sortedPegOpts,
+      laporan: enriched
+    };
+  },
+
+  uploadLaporan(sessionUser, payload) {
+    const { jenis_laporan, tahun, triwulan, bulan, pegawai_id, nama_user_target, nama_laporan_lengkap, fileName, base64Data, mimeType } = payload;
+    if (!jenis_laporan || !tahun || !base64Data) {
+      throw { code: 400, message: 'Jenis Laporan, Tahun, dan File PDF wajib diisi.' };
+    }
+    if (jenis_laporan === 'SKP Triwulan' && !triwulan) {
+      throw { code: 400, message: 'Triwulan (1–4) wajib dipilih untuk SKP Triwulan.' };
+    }
+    if (jenis_laporan === 'Laporan Aktivitas' && !bulan) {
+      throw { code: 400, message: 'Bulan wajib dipilih untuk Laporan Aktivitas.' };
+    }
+
+    const targetPegId = this.isAdmin_(sessionUser) && pegawai_id ? pegawai_id : sessionUser.pegawai_id;
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+    const pegObj = pegawaiList.find(p => String(p.pegawai_id) === String(targetPegId));
+    const namaPegawaiFix = (pegObj && pegObj.nama_lengkap) || nama_user_target || sessionUser.nama_lengkap;
+    const namaLaporanFix = nama_laporan_lengkap || this.formatNamaLaporan_({ jenis_laporan, tahun, triwulan, bulan });
+
+    const uploaded = DriveService.uploadLaporanPdf({
+      namaPegawai: namaPegawaiFix,
+      namaLaporanLengkap: namaLaporanFix,
+      jenisLaporan: jenis_laporan,
+      tahun: tahun,
+      triwulan: triwulan || '',
+      bulan: bulan || '',
+      fileName: fileName || `${namaPegawaiFix}-${namaLaporanFix}.pdf`,
+      base64Data: base64Data,
+      mimeType: mimeType || 'application/pdf'
+    });
+
+    const record = {
+      laporan_id: SheetRepository.generateId('LAP'),
+      jenis_laporan: jenis_laporan,
+      tahun: Number(tahun),
+      triwulan: jenis_laporan === 'SKP Triwulan' ? Number(triwulan) : '',
+      bulan: jenis_laporan === 'Laporan Aktivitas' ? Number(bulan) : '',
+      pegawai_id: targetPegId,
+      file_id: uploaded.fileId,
+      file_name: uploaded.fileName,
+      file_url: uploaded.fileUrl,
+      folder_path: uploaded.folderPath,
+      uploaded_by: sessionUser.nama_lengkap,
+      uploaded_at: SheetRepository.nowTimestamp()
+    };
+
+    return SheetRepository.withScriptLock(() => {
+      SheetRepository.insert(Config.SHEETS.UPLOAD_LAPORAN, record);
+      AuditService.record({
+        user: sessionUser, modul: 'UPLOAD_LAPORAN', aksi: 'UPLOAD_PDF', targetId: record.laporan_id, after: record,
+        keterangan: `${sessionUser.nama_lengkap} mengunggah '${uploaded.fileName}' untuk ${namaPegawaiFix}.`
+      });
+      return record;
+    });
+  },
+
+  deleteLaporan(sessionUser, payload) {
+    if (!payload.laporan_id) throw { code: 400, message: 'laporan_id wajib diisi.' };
+    const list = SheetRepository.getAll(Config.SHEETS.UPLOAD_LAPORAN, false);
+    const target = list.find(r => String(r.laporan_id) === String(payload.laporan_id));
+    if (!target) throw { code: 404, message: 'Data laporan tidak ditemukan.' };
+    if (!this.isAdmin_(sessionUser) && String(target.pegawai_id) !== String(sessionUser.pegawai_id)) {
+      throw { code: 403, message: 'Anda tidak memiliki hak untuk menghapus laporan ini.' };
+    }
+
+    return SheetRepository.withScriptLock(() => {
+      if (target.file_id) DriveService.deleteFile(target.file_id);
+      const del = SheetRepository.deleteById(Config.SHEETS.UPLOAD_LAPORAN, 'laporan_id', payload.laporan_id);
+      AuditService.record({
+        user: sessionUser, modul: 'UPLOAD_LAPORAN', aksi: 'DELETE', targetId: payload.laporan_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus laporan '${del.file_name || payload.laporan_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  listAlbum(sessionUser) {
+    const list = SheetRepository.getAll(Config.SHEETS.ALBUM_DOKUMENTASI, false);
+    const kegiatan = SheetRepository.getAll(Config.SHEETS.KEGIATAN, true).map(k => k.nama_kegiatan);
+
+    const enriched = list.slice().reverse().map(a => Object.assign({}, a, {
+      can_delete: this.isAdmin_(sessionUser) || String(a.uploaded_by) === String(sessionUser.nama_lengkap)
+    }));
+
+    return {
+      isAdmin: this.isAdmin_(sessionUser),
+      kegiatanSuggestions: Array.from(new Set(kegiatan)).sort(),
+      album: enriched
+    };
+  },
+
+  uploadAlbum(sessionUser, payload) {
+    const { tahun, bulan, tanggal, nama_kegiatan, keterangan, fileName, base64Data, mimeType } = payload;
+    if (!tahun || !bulan || !nama_kegiatan || !base64Data) {
+      throw { code: 400, message: 'Tahun, Bulan, Nama Kegiatan, dan Foto wajib diisi.' };
+    }
+
+    const uploaded = DriveService.uploadAlbumFoto({
+      tahun, bulan, namaKegiatan: nama_kegiatan,
+      fileName: fileName || `Foto_${Date.now()}.jpg`,
+      base64Data, mimeType: mimeType || 'image/jpeg'
+    });
+
+    const record = {
+      album_id: SheetRepository.generateId('ALB'),
+      tahun: Number(tahun),
+      bulan: Number(bulan),
+      tanggal: tanggal || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd'),
+      nama_kegiatan: String(nama_kegiatan).trim(),
+      file_id: uploaded.fileId,
+      file_name: uploaded.fileName,
+      file_url: uploaded.fileUrl,
+      folder_path: uploaded.folderPath,
+      keterangan: String(keterangan || '').trim(),
+      uploaded_by: sessionUser.nama_lengkap,
+      uploaded_at: SheetRepository.nowTimestamp()
+    };
+
+    return SheetRepository.withScriptLock(() => {
+      SheetRepository.insert(Config.SHEETS.ALBUM_DOKUMENTASI, record);
+      AuditService.record({
+        user: sessionUser, modul: 'ALBUM_DOKUMENTASI', aksi: 'UPLOAD_FOTO', targetId: record.album_id, after: record,
+        keterangan: `${sessionUser.nama_lengkap} mengunggah foto dokumentasi '${record.file_name}' pada kegiatan '${record.nama_kegiatan}'.`
+      });
+      return record;
+    });
+  },
+
+  deleteAlbum(sessionUser, payload) {
+    if (!payload.album_id) throw { code: 400, message: 'album_id wajib diisi.' };
+    const list = SheetRepository.getAll(Config.SHEETS.ALBUM_DOKUMENTASI, false);
+    const target = list.find(a => String(a.album_id) === String(payload.album_id));
+    if (!target) throw { code: 404, message: 'Foto dokumentasi tidak ditemukan.' };
+    if (!this.isAdmin_(sessionUser) && String(target.uploaded_by) !== String(sessionUser.nama_lengkap)) {
+      throw { code: 403, message: 'Anda tidak memiliki hak untuk menghapus foto ini.' };
+    }
+
+    return SheetRepository.withScriptLock(() => {
+      if (target.file_id) DriveService.deleteFile(target.file_id);
+      const del = SheetRepository.deleteById(Config.SHEETS.ALBUM_DOKUMENTASI, 'album_id', payload.album_id);
+      AuditService.record({
+        user: sessionUser, modul: 'ALBUM_DOKUMENTASI', aksi: 'DELETE', targetId: payload.album_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus foto dokumentasi '${del.file_name || payload.album_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  getIdCardInit(sessionUser) {
+    const kegiatan = SheetRepository.getAll(Config.SHEETS.KEGIATAN, false);
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    const petugas = SheetRepository.getAll(Config.SHEETS.PETUGAS_MONITORING, false);
+    const pegawai = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+    const mitra = SheetRepository.getAll(Config.SHEETS.MITRA, true);
+
+    const timMap = {}; timList.forEach(t => { timMap[t.tim_id] = t.nama_tim; });
+    const pegMap = {}; pegawai.forEach(p => { pegMap[p.pegawai_id] = p; });
+    const mitMap = {}; mitra.forEach(m => { mitMap[m.mitra_id] = m; });
+
+    const petugasByKeg = {};
+    petugas.forEach(p => {
+      const kId = String(p.kegiatan_id);
+      if (!petugasByKeg[kId]) petugasByKeg[kId] = [];
+      const isMitra = p.tipe_petugas === 'Mitra';
+      const ref = isMitra ? (mitMap[p.ref_petugas_id] || {}) : (pegMap[p.ref_petugas_id] || {});
+      petugasByKeg[kId].push({
+        assign_id: p.assign_id,
+        tipe_petugas: p.tipe_petugas,
+        ref_id: p.ref_petugas_id,
+        kode_identitas: isMitra ? (ref.mitra_id || p.ref_petugas_id) : (ref.nip_baru || p.ref_petugas_id),
+        nama: isMitra ? (ref.nama_mitra || p.ref_petugas_id) : (ref.nama_lengkap || p.ref_petugas_id),
+        jabatan: p.jabatan || 'PPL',
+        wilayah: isMitra ? [ref.kecamatan_asal, ref.desa_asal].filter(Boolean).join(' - ') : (ref.jabatan || 'BPS Tapanuli Selatan'),
+        foto_file_id: ref.foto_file_id || ''
+      });
+    });
+
+    return {
+      kegiatanList: kegiatan.map(k => ({
+        kegiatan_id: k.kegiatan_id,
+        nama_kegiatan: k.nama_kegiatan,
+        nama_tim: timMap[k.tim_id] || '-',
+        periode: `${k.tgl_mulai || '-'} s/d ${k.tgl_akhir || '-'}`,
+        petugas: petugasByKeg[String(k.kegiatan_id)] || []
+      }))
+    };
+  },
+
+  getIdCardData(sessionUser, payload) {
+    const { kegiatan_id, assign_ids } = payload;
+    if (!kegiatan_id || !Array.isArray(assign_ids) || !assign_ids.length) {
+      throw { code: 400, message: 'Pilih minimal 1 petugas untuk dibuatkan ID Card.' };
+    }
+    if (assign_ids.length > 24) throw { code: 400, message: 'Maksimal 24 petugas per sekali cetak.' };
+
+    const init = this.getIdCardInit(sessionUser);
+    const keg = init.kegiatanList.find(k => String(k.kegiatan_id) === String(kegiatan_id));
+    if (!keg) throw { code: 404, message: 'Kegiatan tidak ditemukan.' };
+
+    const selectedSet = new Set(assign_ids.map(String));
+    const cards = keg.petugas
+      .filter(p => selectedSet.has(String(p.assign_id)))
+      .map(p => Object.assign({}, p, {
+        foto_data_uri: p.foto_file_id ? DriveService.getImageBase64Cached(p.foto_file_id) : null
+      }));
+
+    AuditService.record({
+      user: sessionUser, modul: 'ID_CARD', aksi: 'GENERATE_A4_PDF', targetId: kegiatan_id,
+      after: { jumlah_kartu: cards.length },
+      keterangan: `${sessionUser.nama_lengkap} mencetak ${cards.length} ID Card petugas untuk kegiatan '${keg.nama_kegiatan}'.`
+    });
+
+    return {
+      kegiatan: { nama_kegiatan: keg.nama_kegiatan, nama_tim: keg.nama_tim, periode: keg.periode },
+      cards: cards
+    };
+  }
+};

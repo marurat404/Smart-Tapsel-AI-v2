@@ -1,0 +1,84 @@
+const PublicController = {
+
+  getDashboardStats() {
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    const kegiatanList = SheetRepository.getAll(Config.SHEETS.KEGIATAN, false);
+    const subList = SheetRepository.getAll(Config.SHEETS.SUB_KEGIATAN, false);
+    const petugasList = SheetRepository.getAll(Config.SHEETS.PETUGAS_MONITORING, false);
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+    const mitraList = SheetRepository.getAll(Config.SHEETS.MITRA, true);
+
+    const activePegawai = pegawaiList.filter(p => p.status_aktif === true || String(p.status_aktif).toUpperCase() === 'TRUE');
+    const activeMitra = mitraList.filter(m => m.status_aktif === true || String(m.status_aktif).toUpperCase() === 'TRUE');
+
+    const statusBreakdown = { 'Belum Mulai': 0, 'On Proses': 0, 'Selesai': 0, 'Terlambat': 0 };
+    const allProgress = [];
+
+    subList.forEach(s => {
+      const prog = Config.computeProgress(s.target, s.realisasi);
+      const st = Config.computeStatus(s.target, s.realisasi, s.tgl_akhir);
+      allProgress.push(prog);
+      if (statusBreakdown[st] !== undefined) statusBreakdown[st]++;
+    });
+
+    petugasList.forEach(p => {
+      const prog = Config.computeProgress(p.target, p.realisasi);
+      const st = Config.computeStatus(p.target, p.realisasi, p.tgl_akhir);
+      allProgress.push(prog);
+      if (statusBreakdown[st] !== undefined) statusBreakdown[st]++;
+    });
+
+    const overallProgress = allProgress.length
+      ? Math.round(allProgress.reduce((a, b) => a + b, 0) / allProgress.length)
+      : 0;
+
+    const timMap = {};
+    timList.forEach(t => { timMap[String(t.tim_id)] = t.nama_tim; });
+
+    const kegProgressByTim = {};
+    const kegiatanRingkas = kegiatanList.map(k => {
+      const kSubs = subList.filter(s => String(s.kegiatan_id) === String(k.kegiatan_id));
+      const kPtgs = petugasList.filter(p => String(p.kegiatan_id) === String(k.kegiatan_id));
+      const items = kSubs.concat(kPtgs);
+      const prog = items.length
+        ? Math.round(items.reduce((sum, it) => sum + Config.computeProgress(it.target, it.realisasi), 0) / items.length)
+        : 0;
+
+      const tId = String(k.tim_id);
+      if (!kegProgressByTim[tId]) kegProgressByTim[tId] = [];
+      kegProgressByTim[tId].push(prog);
+
+      const st = prog >= 100 ? 'Selesai' : (prog > 0 ? 'On Proses' : 'Belum Mulai');
+      return {
+        nama_kegiatan: k.nama_kegiatan,
+        nama_tim: timMap[tId] || '-',
+        periode: `${k.bulan || '-'}/${k.tahun || '-'}`,
+        progress: prog,
+        status: st
+      };
+    });
+
+    const timStats = timList.map(t => {
+      const arr = kegProgressByTim[String(t.tim_id)] || [];
+      const rata = arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length) : 0;
+      return {
+        nama_tim: t.nama_tim,
+        jumlah_kegiatan: arr.length,
+        rata_progress: rata
+      };
+    });
+
+    return {
+      kpi: {
+        total_tim: timList.length,
+        total_kegiatan: kegiatanList.length,
+        total_pegawai: activePegawai.length,
+        total_mitra: activeMitra.length,
+        overall_progress: overallProgress,
+        status_breakdown: statusBreakdown
+      },
+      tim_stats: timStats,
+      kegiatan_ringkas: kegiatanRingkas
+    };
+  }
+};

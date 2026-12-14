@@ -1,0 +1,321 @@
+<section id="view-pegawai" class="app-view d-none">
+  <!-- 3 Grafik Rekapitulasi Pegawai -->
+  <div class="row g-3 mb-3">
+    <div class="col-md-4"><div class="card-clean p-3"><div class="small fw-bold text-secondary mb-2">GRAFIK STATUS PEGAWAI</div><div style="height:175px;"><canvas id="peg-chart-status"></canvas></div></div></div>
+    <div class="col-md-4"><div class="card-clean p-3"><div class="small fw-bold text-secondary mb-2">GRAFIK JABATAN (TOP 6)</div><div style="height:175px;"><canvas id="peg-chart-jabatan"></canvas></div></div></div>
+    <div class="col-md-4"><div class="card-clean p-3"><div class="small fw-bold text-secondary mb-2">GRAFIK GOLONGAN</div><div style="height:175px;"><canvas id="peg-chart-gol"></canvas></div></div></div>
+  </div>
+
+  <!-- Toolbar & Tabel Pegawai -->
+  <div class="card-clean p-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div class="d-flex flex-wrap gap-2">
+        <input type="text" id="peg-search" class="form-control form-control-sm" style="width:220px;" placeholder="Cari nama / NIP / email..." oninput="PegawaiView.renderTable()">
+        <select id="peg-filter-status" class="form-select form-select-sm" style="width:140px;" onchange="PegawaiView.renderTable()">
+          <option value="">Semua Status</option>
+          <option value="PNS">PNS</option><option value="PPPK">PPPK</option><option value="CPNS">CPNS</option>
+        </select>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="PegawaiView.downloadTemplate()">
+          <i class="bi bi-download me-1"></i> Template Excel
+        </button>
+        <input type="file" id="peg-import-file" class="d-none" accept=".xlsx,.xls,.csv" onchange="PegawaiView.handleImport(event)">
+        <button type="button" id="btn-peg-import" class="btn btn-outline-primary btn-sm d-none" onclick="document.getElementById('peg-import-file').click()"><i class="bi bi-upload me-1"></i> Import Excel/CSV</button>
+        <button type="button" class="btn btn-outline-success btn-sm" onclick="PegawaiView.exportExcel()"><i class="bi bi-file-earmark-excel me-1"></i> Excel</button>
+        <button type="button" class="btn btn-outline-danger btn-sm" onclick="PegawaiView.exportPdf()"><i class="bi bi-file-earmark-pdf me-1"></i> PDF</button>
+        <button type="button" id="btn-peg-add" class="btn btn-primary btn-sm d-none" onclick="PegawaiView.openModal()"><i class="bi bi-person-plus me-1"></i> Tambah Pegawai</button>
+      </div>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-hover table-compact mb-0">
+        <thead>
+          <tr>
+            <th>Foto</th>
+            <th>NIP Baru / Lama</th>
+            <th>Nama Lengkap &amp; NIK</th>
+            <th>Status / Gol</th>
+            <th>Jabatan</th>
+            <th>Kontak &amp; Email</th>
+            <th>Bank &amp; Rekening</th>
+            <th>Role</th>
+            <th class="text-end">Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="peg-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- Modal Tambah/Edit Pegawai -->
+<div class="modal fade" id="pegawaiModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header">
+        <h6 class="modal-title fw-bold" id="peg-modal-title">Data Pegawai</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="peg-id">
+        <input type="hidden" id="peg-foto-id">
+        <div class="row g-2">
+          <div class="col-md-6"><label class="form-label small fw-semibold">NIP Baru (18 Digit) *</label><input type="text" id="peg-nip-baru" class="form-control form-control-sm"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">NIP Lama</label><input type="text" id="peg-nip-lama" class="form-control form-control-sm"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Nama Lengkap *</label><input type="text" id="peg-nama" class="form-control form-control-sm"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">NIK</label><input type="text" id="peg-nik" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small fw-semibold">Status Pegawai</label><select id="peg-status" class="form-select form-select-sm"><option>PNS</option><option>PPPK</option><option>CPNS</option><option>Honorer</option></select></div>
+          <div class="col-md-5"><label class="form-label small fw-semibold">Jabatan</label><input type="text" id="peg-jabatan" class="form-control form-control-sm"></div>
+          <div class="col-md-3"><label class="form-label small fw-semibold">Golongan</label><input type="text" id="peg-gol" class="form-control form-control-sm" placeholder="III/d"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Email Kantor</label><input type="email" id="peg-email" class="form-control form-control-sm"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Nomor Handphone</label><input type="text" id="peg-hp" class="form-control form-control-sm"></div>
+          <div class="col-md-4"><label class="form-label small fw-semibold">Nama Bank</label><input type="text" id="peg-bank" class="form-control form-control-sm" placeholder="BRI / BNI"></div>
+          <div class="col-md-8"><label class="form-label small fw-semibold">Nomor Rekening</label><input type="text" id="peg-rek" class="form-control form-control-sm"></div>
+
+          <div class="col-md-4" id="peg-role-wrap">
+            <label class="form-label small fw-semibold">Hak Akses (Role)</label>
+            <select id="peg-role" class="form-select form-select-sm">
+              <option value="Operator">Operator</option>
+              <option value="Admin">Admin</option>
+              <option value="Super Admin">Super Admin</option>
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">Password Baru (Opsional)</label>
+            <input type="password" id="peg-pass" class="form-control form-control-sm" placeholder="Min. 6 karakter">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">Upload Foto Profil</label>
+            <input type="file" id="peg-foto-file" class="form-control form-control-sm" accept="image/jpeg,image/png,image/webp">
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="PegawaiView.save()">Simpan Pegawai</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const PegawaiView = {
+    data: { isAdmin: false, isSuperAdmin: false, pegawai: [] },
+    charts: {},
+
+    async load() {
+      try {
+        this.data = await ApiClient.call('MASTER_PEGAWAI_LIST', {}, true, 'Memuat Database Pegawai...');
+        document.getElementById('btn-peg-add').classList.toggle('d-none', !this.data.isAdmin);
+        document.getElementById('btn-peg-import').classList.toggle('d-none', !this.data.isAdmin);
+        this.renderCharts();
+        this.renderTable();
+      } catch (e) {}
+    },
+
+    renderCharts() {
+      const list = this.data.pegawai || [];
+      const countBy = (key) => {
+        const m = {};
+        list.forEach(p => { const k = p[key] || 'Lainnya'; m[k] = (m[k] || 0) + 1; });
+        return Object.entries(m).sort((a, b) => b[1] - a[1]);
+      };
+
+      const makeChart = (id, type, entries, colors) => {
+        if (this.charts[id]) this.charts[id].destroy();
+        this.charts[id] = new Chart(document.getElementById(id), {
+          type,
+          data: {
+            labels: entries.map(e => e[0]),
+            datasets: [{ data: entries.map(e => e[1]), backgroundColor: colors, borderRadius: 5 }]
+          },
+          options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: type === 'doughnut', position: 'right', labels: { boxWidth: 10, font: { size: 10 } } } },
+            scales: type === 'bar' ? { y: { beginAtZero: true, ticks: { precision: 0 } }, x: { ticks: { font: { size: 9 } } } } : {}
+          }
+        });
+      };
+
+      makeChart('peg-chart-status', 'doughnut', countBy('status_pegawai'), ['#1d6fa5', '#0f2942', '#f59e0b', '#10b981']);
+      makeChart('peg-chart-jabatan', 'bar', countBy('jabatan').slice(0, 6), '#1d6fa5');
+      makeChart('peg-chart-gol', 'bar', countBy('golongan').slice(0, 8), '#d97706');
+    },
+
+    renderRoleBadge(role) {
+      if (role === 'Super Admin') {
+        return '<span class="badge bg-danger-subtle text-danger">Super Admin</span>';
+      }
+      if (role === 'Admin') {
+        return '<span class="badge bg-warning-subtle text-warning-emphasis">Admin</span>';
+      }
+      return '<span class="text-muted small">-</span>';
+    },
+
+    renderTable() {
+      const q = (document.getElementById('peg-search').value || '').toLowerCase();
+      const st = document.getElementById('peg-filter-status').value;
+      const rows = (this.data.pegawai || []).filter(p => {
+        const mq = !q || (p.nama_lengkap || '').toLowerCase().includes(q) || String(p.nip_baru || '').includes(q) || (p.email_kantor || '').toLowerCase().includes(q);
+        const ms = !st || p.status_pegawai === st;
+        return mq && ms;
+      });
+
+      const tbody = document.getElementById('peg-tbody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted py-3">Tidak ada data pegawai.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows.map(p => `
+        <tr>
+          <td>${UI.avatar(p.foto_file_id, p.nama_lengkap)}</td>
+          <td class="small">
+            <div class="fw-semibold">${UI.esc(p.nip_baru)}</div>
+            <div class="text-muted">${UI.esc(p.nip_lama || '-')}</div>
+          </td>
+          <td>
+            <div class="fw-semibold">${UI.esc(p.nama_lengkap)}</div>
+            <small class="text-muted">NIK: ${UI.esc(p.nik || '-')}</small>
+          </td>
+          <td class="small"><span class="badge bg-primary-subtle text-primary">${UI.esc(p.status_pegawai)}</span> <strong>${UI.esc(p.golongan || '-')}</strong></td>
+          <td class="small">${UI.esc(p.jabatan || '-')}</td>
+          <td class="small"><div>${UI.esc(p.email_kantor || '-')}</div><div class="text-muted">${UI.esc(p.no_hp || '-')}</div></td>
+          <td class="small"><div>${UI.esc(p.nama_bank || '-')}</div><div class="text-muted">${UI.esc(p.no_rekening || '-')}</div></td>
+          <td>${this.renderRoleBadge(p.role)}</td>
+          <td class="text-end text-nowrap">
+            ${this.data.isAdmin ? `<button type="button" class="btn btn-sm btn-outline-warning py-0 px-2" onclick="PegawaiView.openModal('${UI.esc(p.pegawai_id)}')"><i class="bi bi-pencil"></i></button>` : ''}
+            ${this.data.isSuperAdmin ? `<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="PegawaiView.del('${UI.esc(p.pegawai_id)}')"><i class="bi bi-trash"></i></button>` : ''}
+          </td>
+        </tr>`).join('');
+    },
+
+    openModal(id = null) {
+      const ex = id ? this.data.pegawai.find(p => p.pegawai_id === id) : null;
+      document.getElementById('peg-modal-title').textContent = ex ? 'Edit Data Pegawai' : 'Tambah Pegawai Baru';
+      document.getElementById('peg-id').value = ex ? ex.pegawai_id : '';
+      document.getElementById('peg-foto-id').value = ex ? (ex.foto_file_id || '') : '';
+      document.getElementById('peg-nip-baru').value = ex ? ex.nip_baru : '';
+      document.getElementById('peg-nip-lama').value = ex ? ex.nip_lama : '';
+      document.getElementById('peg-nama').value = ex ? ex.nama_lengkap : '';
+      document.getElementById('peg-nik').value = ex ? ex.nik : '';
+      document.getElementById('peg-status').value = ex ? ex.status_pegawai : 'PNS';
+      document.getElementById('peg-jabatan').value = ex ? ex.jabatan : '';
+      document.getElementById('peg-gol').value = ex ? ex.golongan : '';
+      document.getElementById('peg-email').value = ex ? ex.email_kantor : '';
+      document.getElementById('peg-hp').value = ex ? ex.no_hp : '';
+      document.getElementById('peg-bank').value = ex ? ex.nama_bank : '';
+      document.getElementById('peg-rek').value = ex ? ex.no_rekening : '';
+      document.getElementById('peg-role').value = ex ? ex.role : 'Operator';
+      document.getElementById('peg-role').disabled = !this.data.isSuperAdmin;
+      document.getElementById('peg-pass').value = '';
+      document.getElementById('peg-foto-file').value = '';
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('pegawaiModal')).show();
+    },
+
+    async save() {
+      const payload = {
+        pegawai_id: document.getElementById('peg-id').value || null,
+        foto_file_id: document.getElementById('peg-foto-id').value,
+        nip_baru: document.getElementById('peg-nip-baru').value.trim(),
+        nip_lama: document.getElementById('peg-nip-lama').value.trim(),
+        nama_lengkap: document.getElementById('peg-nama').value.trim(),
+        nik: document.getElementById('peg-nik').value.trim(),
+        status_pegawai: document.getElementById('peg-status').value,
+        jabatan: document.getElementById('peg-jabatan').value.trim(),
+        golongan: document.getElementById('peg-gol').value.trim(),
+        email_kantor: document.getElementById('peg-email').value.trim(),
+        no_hp: document.getElementById('peg-hp').value.trim(),
+        nama_bank: document.getElementById('peg-bank').value.trim(),
+        no_rekening: document.getElementById('peg-rek').value.trim(),
+        role: document.getElementById('peg-role').value,
+        password_plain: document.getElementById('peg-pass').value
+      };
+      if (!payload.nip_baru || !payload.nama_lengkap) return UI.toast('NIP Baru dan Nama wajib diisi.', 'warning');
+
+      const file = document.getElementById('peg-foto-file').files[0];
+      if (file) {
+        const comp = await UI.compressImage(file, 600, 0.8);
+        payload.foto_base64 = comp.base64;
+        payload.foto_mime = comp.mimeType;
+      }
+
+      try {
+        await ApiClient.call('MASTER_PEGAWAI_SAVE', payload, true, 'Menyimpan data pegawai...');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('pegawaiModal')).hide();
+        UI.toast('Data pegawai tersimpan.', 'success');
+        this.load();
+      } catch (e) {}
+    },
+
+    del(id) {
+      UI.confirm('Hapus Pegawai', 'Data pegawai ini akan dihapus permanen. Lanjutkan?', async () => {
+        try { await ApiClient.call('MASTER_PEGAWAI_DELETE', { pegawai_id: id }, true); UI.toast('Pegawai dihapus.', 'success'); this.load(); } catch (e) {}
+      });
+    },
+
+    handleImport(e) {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const wb = XLSX.read(evt.target.result, { type: 'array' });
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false });
+          const res = await ApiClient.call('MASTER_PEGAWAI_IMPORT', { rows }, true, `Mengimpor ${rows.length} baris pegawai...`);
+          UI.toast(`Import selesai: ${res.inserted} masuk, ${res.skipped} dilewati (duplikat/kosong).`, 'success');
+          this.load();
+        } catch (err) { UI.toast('Gagal membaca file Excel/CSV.', 'danger'); }
+      };
+      reader.readAsArrayBuffer(file);
+    },
+
+    downloadTemplate() {
+      const sample = [{
+        'NIP Baru': '199501012020121001',
+        'NIP Lama': '340060001',
+        'Nama Lengkap': 'Contoh Nama Pegawai, S.ST',
+        'NIK': '1203010101950001',
+        'Status Pegawai': 'PNS',
+        'Jabatan': 'Statistisi Ahli Pertama',
+        'Golongan': 'III/a',
+        'Email Kantor': 'contoh@bps.go.id',
+        'Nama Bank': 'BRI',
+        'Nomor Rekening': '0123456789',
+        'Nomor Handphone': '081234567890',
+        'Password': 'Password123'
+      }];
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(sample);
+      XLSX.utils.book_append_sheet(wb, ws, 'Template_Pegawai');
+      XLSX.writeFile(wb, 'Template_Import_Pegawai_SmartTapsel.xlsx');
+    },
+
+    exportExcel() {
+      const rows = this.data.pegawai.map(p => ({
+        'NIP Baru': p.nip_baru, 'NIP Lama': p.nip_lama, 'Nama Lengkap': p.nama_lengkap, 'NIK': p.nik,
+        'Status Pegawai': p.status_pegawai, 'Jabatan': p.jabatan, 'Golongan': p.golongan,
+        'Email Kantor': p.email_kantor, 'Nama Bank': p.nama_bank, 'Nomor Rekening': p.no_rekening, 'Nomor Handphone': p.no_hp, 'Role': p.role
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Database_Pegawai');
+      XLSX.writeFile(wb, 'Database_Pegawai_BPS_Tapsel.xlsx');
+    },
+
+    exportPdf() {
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape' });
+      doc.setFontSize(12);
+      doc.text('DATABASE PEGAWAI — BPS KABUPATEN TAPANULI SELATAN', 14, 14);
+      doc.autoTable({
+        startY: 20,
+        head: [['NIP Baru', 'Nama Lengkap', 'Status', 'Gol', 'Jabatan', 'Email', 'Bank / Rekening', 'No HP']],
+        body: this.data.pegawai.map(p => [p.nip_baru, p.nama_lengkap, p.status_pegawai, p.golongan, p.jabatan, p.email_kantor, `${p.nama_bank} ${p.no_rekening}`, p.no_hp]),
+        styles: { fontSize: 7.5 }, headStyles: { fillColor: [15, 41, 66] }
+      });
+      doc.save('Database_Pegawai_BPS_Tapsel.pdf');
+    }
+  };
+</script>

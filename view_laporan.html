@@ -1,0 +1,265 @@
+<section id="view-laporan" class="app-view d-none">
+  <div class="card-clean p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="d-flex flex-wrap gap-2">
+        <select id="lap-filter-jenis" class="form-select form-select-sm" style="width:175px;" onchange="LaporanView.render()">
+          <option value="">Semua Jenis Laporan</option>
+          <option value="SKP Triwulan">SKP Triwulan</option>
+          <option value="SKP Penetapan">SKP Penetapan</option>
+          <option value="SKP Penilaian">SKP Penilaian</option>
+          <option value="Laporan Tahunan">Laporan Tahunan</option>
+          <option value="Laporan Aktivitas">Laporan Aktivitas</option>
+        </select>
+        <select id="lap-filter-tw" class="form-select form-select-sm" style="width:130px;" onchange="LaporanView.render()">
+          <option value="">Semua Triwulan</option>
+          <option value="1">Triwulan 1</option><option value="2">Triwulan 2</option>
+          <option value="3">Triwulan 3</option><option value="4">Triwulan 4</option>
+        </select>
+        <input type="number" id="lap-filter-tahun" class="form-control form-control-sm" style="width:95px;" placeholder="Tahun" oninput="LaporanView.render()">
+        <input type="text" id="lap-search" class="form-control form-control-sm" style="width:190px;" placeholder="Cari pegawai / nama file..." oninput="LaporanView.render()">
+      </div>
+      <div class="d-flex gap-2">
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="RouterUI.navigate('statistik_laporan')">
+          <i class="bi bi-bar-chart-line me-1"></i> Statistik Upload
+        </button>
+        <button type="button" class="btn btn-primary btn-sm fw-semibold" onclick="LaporanView.openModal()">
+          <i class="bi bi-cloud-arrow-up me-1"></i> Upload Laporan (PDF)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card-clean p-3">
+    <div class="table-responsive">
+      <table class="table table-hover table-compact mb-0">
+        <thead>
+          <tr>
+            <th>No</th>
+            <th>Nama Laporan Lengkap</th>
+            <th>Nama File Drive (Pegawai-Laporan)</th>
+            <th>Tanggal Upload</th>
+            <th>Pegawai / Pengupload</th>
+            <th>Link Google Drive</th>
+            <th class="text-end">Aksi</th>
+          </tr>
+        </thead>
+        <tbody id="lap-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="modal fade" id="laporanModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header">
+        <h6 class="modal-title fw-bold">Upload Laporan Kinerja (Hanya PDF)</h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Nama / Jenis Laporan *</label>
+          <select id="lap-jenis" class="form-select form-select-sm" onchange="LaporanView.onJenisChange()">
+            <option value="SKP Triwulan">SKP Triwulan (Triwulan 1 s/d 4)</option>
+            <option value="SKP Penetapan">SKP Penetapan</option>
+            <option value="SKP Penilaian">SKP Penilaian</option>
+            <option value="Laporan Tahunan">Laporan Tahunan</option>
+            <option value="Laporan Aktivitas">Laporan Aktivitas (Per Bulan)</option>
+          </select>
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-6" id="lap-tw-wrap">
+            <label class="form-label small fw-semibold">Pilih Triwulan (1–4) *</label>
+            <select id="lap-triwulan" class="form-select form-select-sm" onchange="LaporanView.updatePreviewLabel()">
+              <option value="1">Triwulan 1</option>
+              <option value="2">Triwulan 2</option>
+              <option value="3">Triwulan 3</option>
+              <option value="4">Triwulan 4</option>
+            </select>
+          </div>
+          <div class="col-6 d-none" id="lap-bln-wrap">
+            <label class="form-label small fw-semibold">Pilih Bulan *</label>
+            <select id="lap-bulan" class="form-select form-select-sm" onchange="LaporanView.updatePreviewLabel()">
+              <option value="1">Januari</option><option value="2">Februari</option><option value="3">Maret</option>
+              <option value="4">April</option><option value="5">Mei</option><option value="6">Juni</option>
+              <option value="7">Juli</option><option value="8">Agustus</option><option value="9">September</option>
+              <option value="10">Oktober</option><option value="11">November</option><option value="12">Desember</option>
+            </select>
+          </div>
+          <div class="col-6">
+            <label class="form-label small fw-semibold">Tahun *</label>
+            <input type="number" id="lap-tahun" class="form-control form-control-sm" min="2020" max="2040" oninput="LaporanView.updatePreviewLabel()">
+          </div>
+        </div>
+
+        <div class="mb-2 d-none" id="lap-peg-wrap">
+          <label class="form-label small fw-semibold">Pegawai Pemilik Laporan</label>
+          <select id="lap-pegawai" class="form-select form-select-sm" onchange="LaporanView.updatePreviewLabel()"></select>
+        </div>
+
+        <div class="alert alert-primary small py-2 mb-2" id="lap-preview-label"></div>
+
+        <div class="mb-0">
+          <label class="form-label small fw-semibold">Pilih File PDF (Maks. 10 MB) *</label>
+          <input type="file" id="lap-file" class="form-control form-control-sm" accept="application/pdf,.pdf">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-sm btn-primary" onclick="LaporanView.upload()">Upload ke Drive</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const LaporanView = {
+    data: { isAdmin: false, laporan: [], pegawaiOptions: [] },
+
+    async load() {
+      try {
+        this.data = await ApiClient.call('DOC_LIST_LAPORAN', {}, true, 'Memuat Daftar Laporan...');
+        this.render();
+      } catch (e) {}
+    },
+
+    render() {
+      const fJenis = document.getElementById('lap-filter-jenis').value;
+      const fTw = document.getElementById('lap-filter-tw').value;
+      const fTahun = document.getElementById('lap-filter-tahun').value;
+      const q = (document.getElementById('lap-search').value || '').toLowerCase();
+
+      const rows = (this.data.laporan || []).filter(r => {
+        const mj = !fJenis || r.jenis_laporan === fJenis;
+        const mtw = !fTw || String(r.triwulan) === String(fTw);
+        const mt = !fTahun || String(r.tahun) === String(fTahun);
+        const mq = !q || `${r.nama_laporan_lengkap} ${r.nama_pegawai} ${r.uploaded_by} ${r.file_name}`.toLowerCase().includes(q);
+        return mj && mtw && mt && mq;
+      });
+
+      const tbody = document.getElementById('lap-tbody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">Belum ada laporan diunggah.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = rows.map((r, idx) => `
+        <tr>
+          <td>${idx + 1}</td>
+          <td>
+            <div class="fw-bold text-primary">${UI.esc(r.nama_laporan_lengkap || r.jenis_laporan)}</div>
+            <small class="text-muted">Folder: ${UI.esc(r.folder_path || '-')}</small>
+          </td>
+          <td class="small fw-semibold"><i class="bi bi-file-earmark-pdf-fill text-danger me-1"></i>${UI.esc(r.file_name)}</td>
+          <td class="small text-nowrap">${UI.esc(r.uploaded_at || '-')}</td>
+          <td class="small">
+            <div class="fw-semibold">${UI.esc(r.nama_pegawai || r.uploaded_by || '-')}</div>
+            ${r.uploaded_by && r.nama_pegawai && r.uploaded_by !== r.nama_pegawai ? `<div class="text-muted" style="font-size:0.72rem;">Upload oleh: ${UI.esc(r.uploaded_by)}</div>` : ''}
+          </td>
+          <td class="text-nowrap">
+            <a href="${UI.esc(r.file_url)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary py-0 px-2">
+              <i class="bi bi-google me-1"></i> Buka Link Drive
+            </a>
+          </td>
+          <td class="text-end text-nowrap">
+            ${r.can_delete ? `<button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="LaporanView.del('${UI.esc(r.laporan_id)}')"><i class="bi bi-trash"></i></button>` : '-'}
+          </td>
+        </tr>`).join('');
+    },
+
+    openModal() {
+      const now = new Date();
+      document.getElementById('lap-jenis').value = 'SKP Triwulan';
+      document.getElementById('lap-tahun').value = now.getFullYear();
+      document.getElementById('lap-triwulan').value = String(Math.floor(now.getMonth() / 3) + 1);
+      document.getElementById('lap-bulan').value = String(now.getMonth() + 1);
+      document.getElementById('lap-file').value = '';
+
+      const pegWrap = document.getElementById('lap-peg-wrap');
+      pegWrap.classList.toggle('d-none', !this.data.isAdmin);
+      if (this.data.isAdmin) {
+        const sel = document.getElementById('lap-pegawai');
+        sel.innerHTML = (this.data.pegawaiOptions || []).map(p => `<option value="${UI.esc(p.id)}" data-nama="${UI.esc(p.nama)}">${UI.esc(p.nama)}</option>`).join('');
+        sel.value = this.data.currentPegawaiId || '';
+      }
+      this.onJenisChange();
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('laporanModal')).show();
+    },
+
+    onJenisChange() {
+      const j = document.getElementById('lap-jenis').value;
+      document.getElementById('lap-tw-wrap').classList.toggle('d-none', j !== 'SKP Triwulan');
+      document.getElementById('lap-bln-wrap').classList.toggle('d-none', j !== 'Laporan Aktivitas');
+      this.updatePreviewLabel();
+    },
+
+    getSelectedPegawaiName_() {
+      if (this.data.isAdmin) {
+        const sel = document.getElementById('lap-pegawai');
+        const opt = sel && sel.options[sel.selectedIndex];
+        if (opt && opt.dataset.nama) return opt.dataset.nama;
+      }
+      return (AppState.user && AppState.user.nama_lengkap) || 'Pegawai';
+    },
+
+    getSelectedLaporanLabel_() {
+      const j = document.getElementById('lap-jenis').value;
+      const th = document.getElementById('lap-tahun').value || '-';
+      if (j === 'SKP Triwulan') return `SKP Triwulan ${document.getElementById('lap-triwulan').value} Tahun ${th}`;
+      if (j === 'Laporan Aktivitas') {
+        const blnSel = document.getElementById('lap-bulan');
+        return `Laporan Aktivitas ${blnSel.options[blnSel.selectedIndex].text} ${th}`;
+      }
+      return `${j} Tahun ${th}`;
+    },
+
+    updatePreviewLabel() {
+      const pName = this.getSelectedPegawaiName_();
+      const lName = this.getSelectedLaporanLabel_();
+      document.getElementById('lap-preview-label').innerHTML =
+        `<i class="bi bi-file-earmark-pdf text-danger me-1"></i> Nama File di Drive: <strong>${UI.esc(pName)}-${UI.esc(lName)}.pdf</strong>`;
+    },
+
+    upload() {
+      const file = document.getElementById('lap-file').files[0];
+      if (!file) return UI.toast('Pilih file PDF terlebih dahulu.', 'warning');
+      if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+        return UI.toast('Hanya file berformat PDF yang diperbolehkan.', 'danger');
+      }
+      if (file.size > 10 * 1024 * 1024) return UI.toast('Ukuran file maksimal 10 MB.', 'warning');
+
+      const pName = this.getSelectedPegawaiName_();
+      const lName = this.getSelectedLaporanLabel_();
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        try {
+          await ApiClient.call('DOC_UPLOAD_LAPORAN', {
+            jenis_laporan: document.getElementById('lap-jenis').value,
+            tahun: document.getElementById('lap-tahun').value,
+            triwulan: document.getElementById('lap-triwulan').value,
+            bulan: document.getElementById('lap-bulan').value,
+            pegawai_id: this.data.isAdmin ? document.getElementById('lap-pegawai').value : null,
+            nama_user_target: pName,
+            nama_laporan_lengkap: lName,
+            fileName: `${pName}-${lName}.pdf`,
+            mimeType: 'application/pdf',
+            base64Data: e.target.result
+          }, true, 'Mengunggah PDF ke Google Drive Kantor...');
+
+          bootstrap.Modal.getOrCreateInstance(document.getElementById('laporanModal')).hide();
+          UI.toast(`Laporan diunggah sebagai '${pName}-${lName}.pdf'.`, 'success');
+          this.load();
+        } catch (err) {}
+      };
+      reader.readAsDataURL(file);
+    },
+
+    del(id) {
+      UI.confirm('Hapus Laporan', 'Laporan ini akan dihapus dari daftar dan Drive. Lanjutkan?', async () => {
+        try { await ApiClient.call('DOC_DELETE_LAPORAN', { laporan_id: id }, true); UI.toast('Laporan dihapus.', 'success'); this.load(); } catch (e) {}
+      });
+    }
+  };
+</script>

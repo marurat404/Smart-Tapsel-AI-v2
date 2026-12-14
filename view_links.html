@@ -1,0 +1,243 @@
+<section id="view-links" class="app-view d-none">
+  <div class="card-clean p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div class="d-flex flex-wrap gap-2">
+        <input type="text" id="lnk-search" class="form-control form-control-sm" style="width:220px;" placeholder="Cari judul, kategori, keterangan..." oninput="LinksView.render()">
+        <select id="lnk-filter-kat" class="form-select form-select-sm" style="width:180px;" onchange="LinksView.render()">
+          <option value="">Semua Kategori</option>
+        </select>
+        <select id="lnk-filter-jenis" class="form-select form-select-sm" style="width:135px;" onchange="LinksView.render()">
+          <option value="">Semua Jenis</option>
+          <option value="Aplikasi">Aplikasi</option><option value="Website">Website</option>
+          <option value="Folder">Folder</option><option value="File">File</option>
+        </select>
+      </div>
+      <div class="d-flex flex-wrap gap-2">
+        <button class="btn btn-outline-secondary btn-sm" onclick="LinksView.downloadTemplate()"><i class="bi bi-download me-1"></i> Template Excel</button>
+        <input type="file" id="lnk-import-file" class="d-none" accept=".xlsx,.xls,.csv" onchange="LinksView.handleImport(event)">
+        <button id="btn-lnk-import" class="btn btn-outline-primary btn-sm d-none" onclick="document.getElementById('lnk-import-file').click()"><i class="bi bi-upload me-1"></i> Import Excel</button>
+        <button class="btn btn-outline-success btn-sm" onclick="LinksView.exportExcel()"><i class="bi bi-file-earmark-excel me-1"></i> Export Excel</button>
+        <button id="btn-lnk-kat" class="btn btn-outline-dark btn-sm d-none" onclick="LinksView.openKatModal()"><i class="bi bi-tags me-1"></i> Kategori</button>
+        <button id="btn-lnk-add" class="btn btn-primary btn-sm d-none" onclick="LinksView.openLinkModal()"><i class="bi bi-plus-lg me-1"></i> Tambah Link</button>
+      </div>
+    </div>
+
+    <div class="row g-2 text-center">
+      <div class="col-6 col-md-3"><div class="p-2 rounded bg-light"><small class="text-muted">Total Link</small><div class="fs-5 fw-bold" id="lnk-stat-total">0</div></div></div>
+      <div class="col-6 col-md-3"><div class="p-2 rounded bg-light"><small class="text-muted">Kategori</small><div class="fs-5 fw-bold text-primary" id="lnk-stat-kat">0</div></div></div>
+      <div class="col-6 col-md-3"><div class="p-2 rounded bg-light"><small class="text-muted">Aplikasi &amp; Web</small><div class="fs-5 fw-bold text-success" id="lnk-stat-app">0</div></div></div>
+      <div class="col-6 col-md-3"><div class="p-2 rounded bg-light"><small class="text-muted">Ditampilkan</small><div class="fs-5 fw-bold text-warning" id="lnk-stat-shown">0</div></div></div>
+    </div>
+  </div>
+
+  <div class="row g-3" id="lnk-cards-grid"></div>
+</section>
+
+<div class="modal fade" id="linkModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold" id="lnk-modal-title">Tambah Tautan Baru</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="hidden" id="lnk-id">
+        <div class="mb-2"><label class="form-label small fw-semibold">Kategori</label><select id="lnk-kat" class="form-select form-select-sm"></select></div>
+        <div class="mb-2"><label class="form-label small fw-semibold">Judul Tautan</label><input type="text" id="lnk-judul" class="form-control form-control-sm"></div>
+        <div class="row g-2 mb-2">
+          <div class="col-8"><label class="form-label small fw-semibold">URL / Link</label><input type="url" id="lnk-url" class="form-control form-control-sm" placeholder="https://..."></div>
+          <div class="col-4"><label class="form-label small fw-semibold">Jenis</label><select id="lnk-jenis" class="form-select form-select-sm"><option>Website</option><option>Aplikasi</option><option>Folder</option><option>File</option></select></div>
+        </div>
+        <div class="mb-0"><label class="form-label small fw-semibold">Keterangan</label><input type="text" id="lnk-ket" class="form-control form-control-sm" placeholder="Opsional"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-sm btn-primary" onclick="LinksView.saveLink()">Simpan Data</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="katModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold">Kelola Kategori Link</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="input-group input-group-sm mb-3">
+          <input type="text" id="kat-new-name" class="form-control" placeholder="Nama kategori baru...">
+          <button class="btn btn-primary" onclick="LinksView.saveKat()"><i class="bi bi-plus-lg"></i></button>
+        </div>
+        <ul class="list-group list-group-flush small" id="kat-list"></ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const LinksView = {
+    data: { isAdmin: false, kategori: [], links: [] },
+
+    async load() {
+      try {
+        this.data = await ApiClient.call('MASTER_LINKS_LIST', {}, true, 'Memuat Direktori Link...');
+        document.getElementById('btn-lnk-kat').classList.toggle('d-none', !this.data.isAdmin);
+        document.getElementById('btn-lnk-add').classList.toggle('d-none', !this.data.isAdmin);
+        document.getElementById('btn-lnk-import').classList.toggle('d-none', !this.data.isAdmin);
+
+        const selKat = document.getElementById('lnk-filter-kat');
+        selKat.innerHTML = '<option value="">Semua Kategori</option>' +
+          this.data.kategori.map(k => `<option value="${UI.esc(k.nama_kategori)}">${UI.esc(k.nama_kategori)}</option>`).join('');
+        this.render();
+      } catch (e) {}
+    },
+
+    render() {
+      const q = (document.getElementById('lnk-search').value || '').toLowerCase();
+      const fKat = document.getElementById('lnk-filter-kat').value;
+      const fJenis = document.getElementById('lnk-filter-jenis').value;
+
+      const filtered = (this.data.links || []).filter(l => {
+        const mq = !q || `${l.judul_tautan} ${l.kategori} ${l.keterangan}`.toLowerCase().includes(q);
+        const mk = !fKat || l.kategori === fKat;
+        const mj = !fJenis || l.jenis === fJenis;
+        return mq && mk && mj;
+      });
+
+      document.getElementById('lnk-stat-total').textContent = this.data.links.length;
+      document.getElementById('lnk-stat-kat').textContent = this.data.kategori.length;
+      document.getElementById('lnk-stat-app').textContent = this.data.links.filter(l => ['Aplikasi', 'Website'].includes(l.jenis)).length;
+      document.getElementById('lnk-stat-shown').textContent = filtered.length;
+
+      const grouped = {};
+      filtered.forEach(l => {
+        const k = l.kategori || 'Lainnya';
+        if (!grouped[k]) grouped[k] = [];
+        grouped[k].push(l);
+      });
+
+      const grid = document.getElementById('lnk-cards-grid');
+      const keys = Object.keys(grouped);
+      if (!keys.length) {
+        grid.innerHTML = '<div class="col-12"><div class="card-clean p-4 text-center text-muted">Tidak ada tautan ditemukan.</div></div>';
+        return;
+      }
+
+      grid.innerHTML = keys.map(kat => `
+        <div class="col-md-6 col-xl-4">
+          <div class="card-clean p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+              <span class="fw-bold small text-uppercase text-primary">${UI.esc(kat)}</span>
+              <span class="badge rounded-pill bg-primary-subtle text-primary">${grouped[kat].length}</span>
+            </div>
+            <div class="vstack gap-2">
+              ${grouped[kat].map(l => `
+                <div class="d-flex justify-content-between align-items-start gap-2 p-2 rounded bg-light">
+                  <div class="min-w-0">
+                    <a href="${UI.esc(l.url)}" target="_blank" rel="noopener" class="fw-semibold text-decoration-none text-dark d-block text-truncate">
+                      <i class="bi bi-box-arrow-up-right text-primary me-1 small"></i>${UI.esc(l.judul_tautan)}
+                    </a>
+                    <div class="small text-muted" style="font-size:0.74rem;">
+                      <span class="badge bg-white text-secondary border">${UI.esc(l.jenis)}</span>
+                      ${l.keterangan ? ' • ' + UI.esc(l.keterangan) : ''}
+                    </div>
+                  </div>
+                  ${this.data.isAdmin ? `
+                    <div class="text-nowrap">
+                      <button class="btn btn-sm btn-link text-warning p-0 me-1" onclick="LinksView.openLinkModal('${UI.esc(l.link_id)}')"><i class="bi bi-pencil-square"></i></button>
+                      <button class="btn btn-sm btn-link text-danger p-0" onclick="LinksView.deleteLink('${UI.esc(l.link_id)}')"><i class="bi bi-trash"></i></button>
+                    </div>` : ''}
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>`).join('');
+    },
+
+    openLinkModal(linkId = null) {
+      document.getElementById('lnk-kat').innerHTML = this.data.kategori.map(k => `<option value="${UI.esc(k.nama_kategori)}">${UI.esc(k.nama_kategori)}</option>`).join('');
+      const ex = linkId ? this.data.links.find(l => l.link_id === linkId) : null;
+      document.getElementById('lnk-modal-title').textContent = ex ? 'Edit Tautan' : 'Tambah Tautan Baru';
+      document.getElementById('lnk-id').value = ex ? ex.link_id : '';
+      if (ex) document.getElementById('lnk-kat').value = ex.kategori;
+      document.getElementById('lnk-judul').value = ex ? ex.judul_tautan : '';
+      document.getElementById('lnk-url').value = ex ? ex.url : '';
+      document.getElementById('lnk-jenis').value = ex ? ex.jenis : 'Website';
+      document.getElementById('lnk-ket').value = ex ? ex.keterangan : '';
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('linkModal')).show();
+    },
+
+    async saveLink() {
+      const payload = {
+        link_id: document.getElementById('lnk-id').value || null,
+        kategori: document.getElementById('lnk-kat').value,
+        judul_tautan: document.getElementById('lnk-judul').value.trim(),
+        url: document.getElementById('lnk-url').value.trim(),
+        jenis: document.getElementById('lnk-jenis').value,
+        keterangan: document.getElementById('lnk-ket').value.trim()
+      };
+      if (!payload.judul_tautan || !payload.url) return UI.toast('Judul dan URL wajib diisi.', 'warning');
+      try {
+        await ApiClient.call('MASTER_LINKS_SAVE', payload, true, 'Menyimpan tautan...');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('linkModal')).hide();
+        UI.toast('Tautan disimpan.', 'success');
+        this.load();
+      } catch (e) {}
+    },
+
+    deleteLink(id) {
+      UI.confirm('Hapus Tautan', 'Hapus tautan ini dari direktori?', async () => {
+        try { await ApiClient.call('MASTER_LINKS_DELETE', { link_id: id }, true); UI.toast('Tautan dihapus.', 'success'); this.load(); } catch (e) {}
+      });
+    },
+
+    openKatModal() {
+      document.getElementById('kat-list').innerHTML = this.data.kategori.map(k => `
+        <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+          <span>${UI.esc(k.nama_kategori)}</span>
+          <button class="btn btn-sm btn-link text-danger p-0" onclick="LinksView.deleteKat('${UI.esc(k.kategori_id)}')"><i class="bi bi-trash"></i></button>
+        </li>`).join('');
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('katModal')).show();
+    },
+
+    async saveKat() {
+      const nama = document.getElementById('kat-new-name').value.trim();
+      if (!nama) return;
+      try { await ApiClient.call('MASTER_KAT_SAVE', { nama_kategori: nama }, true); document.getElementById('kat-new-name').value = ''; await this.load(); this.openKatModal(); } catch (e) {}
+    },
+
+    async deleteKat(id) {
+      try { await ApiClient.call('MASTER_KAT_DELETE', { kategori_id: id }, true); await this.load(); this.openKatModal(); } catch (e) {}
+    },
+
+    downloadTemplate() {
+      const sample = [
+        { KATEGORI: 'Aplikasi Umum', JUDUL_TAUTAN: 'Web BPS Tapsel', URL: 'https://tapanuliselatankab.bps.go.id', JENIS: 'Website', KETERANGAN: 'Portal resmi' },
+        { KATEGORI: 'Administrasi Keuangan', JUDUL_TAUTAN: 'SAKTI Kemenkeu', URL: 'https://sakti.kemenkeu.go.id', JENIS: 'Aplikasi', KETERANGAN: 'Aplikasi keuangan' }
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sample), 'Template_Link');
+      XLSX.writeFile(wb, 'Template_Import_Link_SmartTapsel.xlsx');
+    },
+
+    handleImport(e) {
+      const file = e.target.files[0]; e.target.value = '';
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async (evt) => {
+        try {
+          const wb = XLSX.read(evt.target.result, { type: 'array' });
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false });
+          const res = await ApiClient.call('MASTER_LINKS_IMPORT', { rows }, true, `Mengimpor ${rows.length} tautan...`);
+          UI.toast(`Import selesai: ${res.inserted} masuk, ${res.newCategories} kategori baru, ${res.skipped} dilewati.`, 'success');
+          this.load();
+        } catch (err) { UI.toast('Gagal membaca file Excel/CSV.', 'danger'); }
+      };
+      reader.readAsArrayBuffer(file);
+    },
+
+    exportExcel() {
+      const rows = (this.data.links || []).map(l => ({
+        KATEGORI: l.kategori, JUDUL_TAUTAN: l.judul_tautan, URL: l.url, JENIS: l.jenis, KETERANGAN: l.keterangan
+      }));
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows.length ? rows : [{ Info: 'Kosong' }]), 'Daftar_Link');
+      XLSX.writeFile(wb, 'Daftar_Link_Aplikasi_SmartTapsel.xlsx');
+    }
+  };
+</script>

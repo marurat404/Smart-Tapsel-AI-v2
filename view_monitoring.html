@@ -1,0 +1,855 @@
+<section id="view-monitoring" class="app-view d-none">
+  <div class="card-clean p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div class="input-group input-group-sm" style="width:auto;">
+        <span class="input-group-text bg-light fw-semibold">Honor Max (<span id="mon-honor-periode-lbl">-</span>)</span>
+        <input type="number" id="mon-honor-max-input" class="form-control fw-bold" style="width:125px;" min="0" step="1000">
+        <button id="btn-update-honor-max" class="btn btn-warning fw-semibold d-none" onclick="MonitoringView.updateHonorMax()">
+          <i class="bi bi-check2"></i> Update
+        </button>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2">
+        <button id="btn-kegiatan-baru" class="btn btn-primary btn-sm d-none" onclick="MonitoringView.openKegiatanModal()">
+          <i class="bi bi-plus-circle me-1"></i> Kegiatan Baru
+        </button>
+        <button id="btn-kelola-template" class="btn btn-outline-primary btn-sm d-none" onclick="MonitoringView.openTemplateModal()">
+          <i class="bi bi-list-check me-1"></i> Kelola Pilihan Sub
+        </button>
+        <div class="btn-group btn-group-sm">
+          <button class="btn btn-outline-success" onclick="MonitoringView.exportExcel()"><i class="bi bi-file-earmark-excel me-1"></i> Excel</button>
+          <button class="btn btn-outline-danger" onclick="MonitoringView.exportPdf()"><i class="bi bi-file-earmark-pdf me-1"></i> PDF</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card-clean p-3 mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-4">
+        <label class="form-label small fw-bold text-secondary mb-1">1. PILIH TIM BESAR</label>
+        <select id="mon-select-tim" class="form-select form-select-sm" onchange="MonitoringView.onTimChange()"></select>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label small fw-bold text-secondary mb-1">2. PILIH KEGIATAN / SURVEI</label>
+        <select id="mon-select-kegiatan" class="form-select form-select-sm" onchange="MonitoringView.onKegiatanChange()"></select>
+      </div>
+      <div class="col-md-2">
+        <button class="btn btn-outline-secondary btn-sm w-100" onclick="MonitoringView.loadInit(true)"><i class="bi bi-arrow-clockwise me-1"></i> Refresh</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="mon-empty-state" class="card-clean p-5 text-center text-muted">
+    <i class="bi bi-clipboard-x fs-1 d-block mb-2 opacity-50"></i>
+    <div class="fw-semibold">Belum ada kegiatan pada tim ini.</div>
+  </div>
+
+  <div id="mon-workspace" class="d-none">
+    <div class="card-clean p-3 mb-3 border-start border-4 border-primary">
+      <div class="row g-3 align-items-center">
+        <div class="col-lg-6">
+          <span class="badge bg-primary mb-1" id="ws-nama-tim">-</span>
+          <span class="badge bg-light text-dark border mb-1 ms-1" id="ws-access-badge">Read-Only</span>
+          <h5 class="fw-bold mb-1" id="ws-nama-kegiatan">-</h5>
+          <div class="small text-muted">
+            <i class="bi bi-person-badge me-1"></i> Ketua Tim: <strong id="ws-ketua-tim">-</strong> &nbsp;|&nbsp;
+            <i class="bi bi-person-check me-1"></i> PJ: <strong id="ws-pj">-</strong> &nbsp;|&nbsp;
+            <i class="bi bi-calendar-range me-1"></i> <span id="ws-periode">-</span>
+          </div>
+        </div>
+        <div class="col-lg-6">
+          <div class="row g-2 text-center">
+            <div class="col-4"><div class="p-2 rounded bg-light"><div class="small text-muted">Total Sub/Petugas</div><div class="fs-5 fw-bold" id="ws-total-item">0</div></div></div>
+            <div class="col-4"><div class="p-2 rounded bg-success-subtle"><div class="small text-success">Selesai (100%)</div><div class="fs-5 fw-bold text-success" id="ws-selesai">0</div></div></div>
+            <div class="col-4"><div class="p-2 rounded bg-primary-subtle"><div class="small text-primary">Progres Total</div><div class="fs-5 fw-bold text-primary" id="ws-progress">0%</div></div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card-clean p-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <ul class="nav nav-pills nav-sm gap-1" id="mon-tahap-tabs"></ul>
+
+        <div class="d-flex flex-wrap gap-2">
+          <button id="btn-kelola-tahap" class="btn btn-outline-secondary btn-sm d-none" onclick="MonitoringView.openTahapModal()">
+            <i class="bi bi-layers me-1"></i> Kelola Tahap
+          </button>
+          <button id="btn-input-sub" class="btn btn-success btn-sm d-none" onclick="MonitoringView.openSubModal()">
+            <i class="bi bi-plus-lg me-1"></i> Input Sub-Kegiatan
+          </button>
+          <button id="btn-input-petugas" class="btn btn-info text-white btn-sm d-none" onclick="MonitoringView.openPetugasModal()">
+            <i class="bi bi-person-plus-fill me-1"></i> Input Petugas Monitoring
+          </button>
+        </div>
+      </div>
+
+      <div id="mon-table-sub-wrap" class="table-responsive">
+        <table class="table table-hover table-compact mb-0">
+          <thead>
+            <tr>
+              <th>No</th><th>Sub Kegiatan</th><th>PIC</th><th>Waktu</th>
+              <th class="text-end">Target</th><th class="text-end">Realisasi</th>
+              <th style="min-width:120px;">Progres</th><th>Status</th><th>Dibuat / Update</th><th>Bukti Drive</th><th class="text-end">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="mon-sub-tbody"></tbody>
+        </table>
+      </div>
+
+      <div id="mon-table-petugas-wrap" class="table-responsive d-none">
+        <table class="table table-hover table-compact mb-0">
+          <thead>
+            <tr>
+              <th>No</th><th>Nama Petugas</th><th>Bintang</th><th>Jabatan</th><th>Status</th><th>Waktu</th>
+              <th class="text-end">Target</th><th class="text-end">Realisasi</th>
+              <th class="text-end">Honor Keg. Ini</th><th class="text-end">Total Honor Bln Ini</th>
+              <th style="min-width:110px;">Progres</th><th>Status Prog.</th><th class="text-end">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="mon-petugas-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Modal Kelola Tahap -->
+<div class="modal fade" id="tahapModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold">Kelola Tahap pada Kegiatan Ini</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="hidden" id="thp-id">
+        <div class="row g-2 align-items-end mb-2">
+          <div class="col-md-2"><label class="form-label small fw-semibold">Urutan</label><input type="number" id="thp-urutan" class="form-control form-control-sm" min="1" value="5"></div>
+          <div class="col-md-5"><label class="form-label small fw-semibold">Nama Tahap</label><input type="text" id="thp-nama" class="form-control form-control-sm" placeholder="Contoh: 5. Tahap Evaluasi"></div>
+          <div class="col-md-3"><label class="form-label small fw-semibold">Tipe Isi Tahap</label>
+            <select id="thp-tipe" class="form-select form-select-sm">
+              <option value="SUB_KEGIATAN">Sub-Kegiatan</option>
+              <option value="PETUGAS_MONITORING">Monitoring Petugas</option>
+            </select>
+          </div>
+          <div class="col-md-2"><button class="btn btn-primary btn-sm w-100" id="btn-thp-save" onclick="MonitoringView.saveTahap()">Simpan</button></div>
+        </div>
+        <div class="form-check mb-3 pb-2 border-bottom">
+          <input class="form-check-input" type="checkbox" id="thp-future" checked>
+          <label class="form-check-label small text-muted" for="thp-future">Terapkan juga untuk <strong>Kegiatan Baru berikutnya</strong> (kegiatan lama tidak diubah)</label>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm table-hover table-compact mb-0">
+            <thead><tr><th>Urutan</th><th>Nama Tahap</th><th>Tipe</th><th class="text-end">Aksi</th></tr></thead>
+            <tbody id="thp-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Kegiatan Baru -->
+<div class="modal fade" id="kegiatanModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold">Tambah Kegiatan / Survei Baru</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="mb-2"><label class="form-label small fw-semibold">Tim Besar</label><select id="keg-tim" class="form-select form-select-sm"></select></div>
+        <div class="mb-2"><label class="form-label small fw-semibold">Nama Kegiatan / Survei</label><input type="text" id="keg-nama" class="form-control form-control-sm"></div>
+        <div class="mb-2"><label class="form-label small fw-semibold">Penanggung Jawab (PJ)</label><select id="keg-pj" class="form-select form-select-sm"></select></div>
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small fw-semibold">Tahun</label><input type="number" id="keg-tahun" class="form-control form-control-sm"></div>
+          <div class="col-6"><label class="form-label small fw-semibold">Bulan (1–12)</label><input type="number" id="keg-bulan" class="form-control form-control-sm" min="1" max="12"></div>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-6"><label class="form-label small fw-semibold">Tanggal Mulai</label><input type="date" id="keg-mulai" class="form-control form-control-sm"></div>
+          <div class="col-6"><label class="form-label small fw-semibold">Tanggal Akhir</label><input type="date" id="keg-akhir" class="form-control form-control-sm"></div>
+        </div>
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" id="keg-autogen" checked>
+          <label class="form-check-label small" for="keg-autogen"><strong>Auto-Generate Tahap &amp; Sub-Kegiatan Baku</strong></label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-sm btn-primary" onclick="MonitoringView.saveKegiatan()">Simpan Kegiatan</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Sub-Kegiatan -->
+<div class="modal fade" id="subModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold" id="sub-modal-title">Input Sub-Kegiatan</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="hidden" id="sub-id">
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small fw-semibold">Tahapan</label><select id="sub-tahap" class="form-select form-select-sm" onchange="MonitoringView.populateTemplateSelect()"></select></div>
+          <div class="col-6"><label class="form-label small fw-semibold">PIC</label><select id="sub-pic" class="form-select form-select-sm"></select></div>
+        </div>
+        <div class="mb-2"><label class="form-label small fw-semibold">Pilih dari Template (Opsional)</label><select id="sub-template-picker" class="form-select form-select-sm" onchange="MonitoringView.applyTemplatePicker()"></select></div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Nama Sub-Kegiatan</label>
+          <input type="text" id="sub-nama" class="form-control form-control-sm" oninput="MonitoringView.checkSubDuplicate()">
+          <div id="sub-dup-alert" class="text-danger small mt-1 d-none" style="font-size:0.75rem;"><i class="bi bi-exclamation-circle me-1"></i>Sub-kegiatan ini sudah ada pada tahap tersebut.</div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small fw-semibold">Waktu Mulai</label><input type="date" id="sub-mulai" class="form-control form-control-sm"></div>
+          <div class="col-6"><label class="form-label small fw-semibold">Waktu Berakhir</label><input type="date" id="sub-akhir" class="form-control form-control-sm"></div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small fw-semibold">Jumlah Target</label><input type="number" id="sub-target" class="form-control form-control-sm" min="0" value="1"></div>
+          <div class="col-6"><label class="form-label small fw-semibold">Jumlah Realisasi</label><input type="number" id="sub-realisasi" class="form-control form-control-sm" min="0" value="0"></div>
+        </div>
+        <div class="mb-2"><label class="form-label small fw-semibold">Link File Google Drive</label><input type="url" id="sub-drive" class="form-control form-control-sm" placeholder="https://drive.google.com/..."></div>
+        <div class="form-check" id="sub-save-tpl-wrap">
+          <input class="form-check-input" type="checkbox" id="sub-save-tpl" checked>
+          <label class="form-check-label small text-muted" for="sub-save-tpl">Simpan juga ke template baku untuk Kegiatan Baru berikutnya</label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-sm btn-primary" id="btn-save-sub" onclick="MonitoringView.saveSub()">Simpan Data</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Petugas Monitoring -->
+<div class="modal fade" id="petugasModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold" id="ptg-modal-title">Input Petugas Monitoring</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="hidden" id="ptg-id">
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small fw-semibold">Status Petugas</label><select id="ptg-tipe" class="form-select form-select-sm" onchange="MonitoringView.onTipeChange()"><option value="Mitra">Mitra</option><option value="Organik">Pegawai Organik</option></select></div>
+          <div class="col-6"><label class="form-label small fw-semibold">Jabatan</label><select id="ptg-jabatan" class="form-select form-select-sm"><option value="PPL">PPL</option><option value="PML">PML</option><option value="Supervisor">Supervisor</option></select></div>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Nama Petugas</label>
+          <select id="ptg-ref" class="form-select form-select-sm" onchange="MonitoringView.updateHonorPreview()"></select>
+          <div class="form-text small" style="font-size:0.72rem;">Format Mitra: Nama - Kecamatan - Kode Bintang (★). Petugas yang sudah terdaftar di kegiatan ini tidak bisa diinput ulang.</div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small fw-semibold">Waktu Mulai</label><input type="date" id="ptg-mulai" class="form-control form-control-sm"></div>
+          <div class="col-6"><label class="form-label small fw-semibold">Waktu Berakhir</label><input type="date" id="ptg-akhir" class="form-control form-control-sm"></div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label small fw-semibold">Jumlah Target</label><input type="number" id="ptg-target" class="form-control form-control-sm" min="0" value="0"></div>
+          <div class="col-6"><label class="form-label small fw-semibold">Jumlah Realisasi</label><input type="number" id="ptg-realisasi" class="form-control form-control-sm" min="0" value="0"></div>
+        </div>
+        <div id="ptg-honor-box">
+          <div class="row g-2 mb-2">
+            <div class="col-4"><label class="form-label small fw-semibold">Tahun</label><input type="number" id="ptg-tahun" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="form-label small fw-semibold">Bulan</label><input type="number" id="ptg-bulan" class="form-control form-control-sm" min="1" max="12"></div>
+            <div class="col-5"><label class="form-label small fw-semibold">Honor Keg. Ini (Rp)</label><input type="number" id="ptg-honor" class="form-control form-control-sm" min="0" step="1000" value="0" oninput="MonitoringView.updateHonorPreview()"></div>
+          </div>
+          <div id="ptg-honor-preview" class="alert alert-light border small py-2 mb-0"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm btn-light" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-sm btn-primary" id="btn-save-ptg" onclick="MonitoringView.savePetugas()">Simpan Data</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Kelola Template Sub -->
+<div class="modal fade" id="templateModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header"><h6 class="modal-title fw-bold">Kelola Pilihan Sub-Kegiatan &amp; Auto-Generate</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <div class="row g-2 align-items-end mb-3 pb-3 border-bottom">
+          <div class="col-md-4"><label class="form-label small fw-semibold">Tahap</label><select id="tpl-tahap" class="form-select form-select-sm"></select></div>
+          <div class="col-md-5"><label class="form-label small fw-semibold">Nama Pilihan Sub-Kegiatan</label><input type="text" id="tpl-nama" class="form-control form-control-sm"></div>
+          <div class="col-md-3">
+            <div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="tpl-auto" checked><label class="form-check-label small" for="tpl-auto">Default Auto</label></div>
+            <button class="btn btn-primary btn-sm w-100" onclick="MonitoringView.saveTemplate()"><i class="bi bi-plus-lg"></i> Tambah</button>
+          </div>
+        </div>
+        <div class="table-responsive" style="max-height:300px;">
+          <table class="table table-sm table-hover table-compact mb-0">
+            <thead><tr><th>Tahap</th><th>Nama Sub-Kegiatan</th><th>Auto-Generate</th><th class="text-end">Hapus</th></tr></thead>
+            <tbody id="tpl-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const MonitoringView = {
+    initData: null,
+    detail: null,
+    activeTahapObj: null,
+
+    sortAlpha(list, key = 'nama') {
+      return (list || []).slice().sort((a, b) =>
+        String(a[key] || '').localeCompare(String(b[key] || ''), 'id', { sensitivity: 'base' })
+      );
+    },
+
+    formatStarCode(bintang) {
+      const n = Math.min(5, Math.max(0, Number(bintang) || 0));
+      const stars = '★'.repeat(n) + '☆'.repeat(5 - n);
+      return `${stars} (${n}/5)`;
+    },
+
+    async loadInit(keepSelection = false) {
+      const prevTim = keepSelection ? document.getElementById('mon-select-tim').value : '';
+      const prevKeg = keepSelection ? document.getElementById('mon-select-kegiatan').value : '';
+
+      try {
+        const data = await ApiClient.call('MON_GET_INIT', {}, true, 'Memuat Monitoring Kinerja Tim...');
+        this.initData = data;
+        const isAdmin = Boolean(data.isAdmin);
+        const canCreateKeg = Boolean(data.canCreateKegiatan);
+
+        document.getElementById('btn-kegiatan-baru').classList.toggle('d-none', !canCreateKeg);
+        document.getElementById('btn-kelola-template').classList.toggle('d-none', !isAdmin);
+        document.getElementById('btn-update-honor-max').classList.toggle('d-none', !isAdmin);
+        document.getElementById('mon-honor-max-input').readOnly = !isAdmin;
+
+        const hCfg = data.defaultHonorConfig || {};
+        document.getElementById('mon-honor-periode-lbl').textContent = `${hCfg.bulan || '-'}/${hCfg.tahun || '-'}`;
+        document.getElementById('mon-honor-max-input').value = hCfg.honor_maksimal || 3551000;
+
+        const timSel = document.getElementById('mon-select-tim');
+        timSel.innerHTML = '<option value="">-- Semua Tim --</option>' +
+          (data.timList || []).map(t => `<option value="${UI.esc(t.tim_id)}">${UI.esc(t.nama_tim)} (Ketua: ${UI.esc(t.nama_ketua)})</option>`).join('');
+
+        if (prevTim) timSel.value = prevTim;
+        this.onTimChange(prevKeg);
+      } catch (e) {}
+    },
+
+    onTimChange(preferredKegId = '') {
+      const timId = document.getElementById('mon-select-tim').value;
+      const kegSel = document.getElementById('mon-select-kegiatan');
+      const filtered = ((this.initData && this.initData.kegiatanList) || [])
+        .filter(k => !timId || String(k.tim_id) === String(timId));
+
+      if (!filtered.length) {
+        kegSel.innerHTML = '<option value="">-- Belum ada kegiatan --</option>';
+        document.getElementById('mon-workspace').classList.add('d-none');
+        document.getElementById('mon-empty-state').classList.remove('d-none');
+        this.detail = null;
+        return;
+      }
+
+      kegSel.innerHTML = filtered.map(k => `<option value="${UI.esc(k.kegiatan_id)}">[${UI.esc(k.nama_tim)}] ${UI.esc(k.nama_kegiatan)} (${k.bulan}/${k.tahun})</option>`).join('');
+      if (preferredKegId && filtered.some(k => String(k.kegiatan_id) === String(preferredKegId))) kegSel.value = preferredKegId;
+      this.onKegiatanChange();
+    },
+
+    async onKegiatanChange() {
+      const kegId = document.getElementById('mon-select-kegiatan').value;
+      if (!kegId) return;
+      const prevNamaTahap = this.activeTahapObj ? this.activeTahapObj.nama_tahap : null;
+
+      try {
+        const det = await ApiClient.call('MON_GET_DETAIL', { kegiatan_id: kegId }, true, 'Memuat detail kegiatan...');
+        this.detail = det;
+        document.getElementById('mon-empty-state').classList.add('d-none');
+        document.getElementById('mon-workspace').classList.remove('d-none');
+
+        const k = det.kegiatan;
+        const s = det.summary || {};
+        document.getElementById('ws-nama-tim').textContent = k.nama_tim;
+        document.getElementById('ws-nama-kegiatan').textContent = k.nama_kegiatan;
+        document.getElementById('ws-ketua-tim').textContent = k.nama_ketua_tim;
+        document.getElementById('ws-pj').textContent = k.nama_pj;
+        document.getElementById('ws-periode').textContent = `${k.tgl_mulai || '-'} s/d ${k.tgl_akhir || '-'}`;
+        document.getElementById('ws-total-item').textContent = s.total_item || 0;
+        document.getElementById('ws-selesai').textContent = s.selesai_count || 0;
+        document.getElementById('ws-progress').textContent = `${s.avg_progress || 0}%`;
+
+        const canManage = Boolean(det.canManageKegiatan);
+        const badge = document.getElementById('ws-access-badge');
+        badge.className = canManage ? 'badge bg-success-subtle text-success border border-success-subtle mb-1 ms-1' : 'badge bg-secondary-subtle text-secondary mb-1 ms-1';
+        badge.textContent = canManage ? 'Akses Edit Penuh' : 'Mode PIC / Lihat';
+        document.getElementById('btn-kelola-tahap').classList.toggle('d-none', !canManage);
+
+        const hInfo = det.honorInfo || {};
+        document.getElementById('mon-honor-periode-lbl').textContent = `${hInfo.bulan}/${hInfo.tahun}`;
+        document.getElementById('mon-honor-max-input').value = hInfo.honor_maksimal || 3551000;
+
+        const tahapan = det.tahapList || [];
+        this.activeTahapObj = tahapan.find(t => t.nama_tahap === prevNamaTahap) || tahapan[0] || null;
+        this.renderTahapTabs();
+        this.renderActiveTab();
+      } catch (e) {}
+    },
+
+    renderTahapTabs() {
+      const ul = document.getElementById('mon-tahap-tabs');
+      const list = (this.detail && this.detail.tahapList) || [];
+      ul.innerHTML = list.map(t => {
+        const isActive = this.activeTahapObj && t.tahap_id === this.activeTahapObj.tahap_id;
+        return `<li class="nav-item">
+          <button class="nav-link ${isActive ? 'active' : ''} btn-sm py-1 px-3" onclick="MonitoringView.switchTahap('${UI.esc(t.tahap_id)}')">
+            ${UI.esc(t.nama_tahap)}
+          </button>
+        </li>`;
+      }).join('');
+    },
+
+    switchTahap(tahapId) {
+      const found = ((this.detail && this.detail.tahapList) || []).find(t => String(t.tahap_id) === String(tahapId));
+      if (!found) return;
+      this.activeTahapObj = found;
+      this.renderTahapTabs();
+      this.renderActiveTab();
+    },
+
+    renderActiveTab() {
+      if (!this.detail || !this.activeTahapObj) return;
+      const isPetugasTab = this.activeTahapObj.tipe_tahap === 'PETUGAS_MONITORING';
+      const canManage = Boolean(this.detail.canManageKegiatan);
+
+      document.getElementById('mon-table-sub-wrap').classList.toggle('d-none', isPetugasTab);
+      document.getElementById('mon-table-petugas-wrap').classList.toggle('d-none', !isPetugasTab);
+      document.getElementById('btn-input-sub').classList.toggle('d-none', isPetugasTab || !canManage);
+      document.getElementById('btn-input-petugas').classList.toggle('d-none', !isPetugasTab || !canManage);
+
+      if (isPetugasTab) this.renderPetugasTable();
+      else this.renderSubTable();
+    },
+
+    renderSubTable() {
+      const tbody = document.getElementById('mon-sub-tbody');
+      const rows = (this.detail.subKegiatan || []).filter(s => s.tahap === this.activeTahapObj.nama_tahap);
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">Belum ada sub-kegiatan pada tahap ini.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((s, idx) => `
+        <tr>
+          <td>${idx + 1}</td>
+          <td class="fw-semibold">${UI.esc(s.nama_sub)}</td>
+          <td>${UI.esc(s.nama_pic)}</td>
+          <td class="small text-nowrap">${UI.esc(s.tgl_mulai || '-')} s/d ${UI.esc(s.tgl_akhir || '-')}</td>
+          <td class="text-end">${UI.esc(s.target)}</td>
+          <td class="text-end fw-semibold">${UI.esc(s.realisasi)}</td>
+          <td><div class="d-flex align-items-center gap-1"><div class="progress flex-grow-1" style="height:6px;"><div class="progress-bar ${s.progress_persen >= 100 ? 'bg-success' : 'bg-primary'}" style="width:${s.progress_persen}%"></div></div><small class="fw-semibold">${s.progress_persen}%</small></div></td>
+          <td>${UI.statusBadge(s.status)}</td>
+          <td class="small text-muted" style="font-size:0.74rem;"><div>Buat: ${UI.esc(s.created_at || '-')}</div><div>Upd: ${UI.esc(s.updated_at || '-')}</div></td>
+          <td>${s.link_drive ? `<a href="${UI.esc(s.link_drive)}" target="_blank" rel="noopener" class="btn btn-xs btn-outline-primary py-0 px-2 small"><i class="bi bi-box-arrow-up-right"></i> Buka</a>` : '-'}</td>
+          <td class="text-end text-nowrap">
+            ${s.can_edit ? `<button class="btn btn-sm btn-outline-warning py-0 px-2" onclick="MonitoringView.openSubModal('${UI.esc(s.sub_id)}')"><i class="bi bi-pencil-fill"></i></button>
+            <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="MonitoringView.deleteSub('${UI.esc(s.sub_id)}')"><i class="bi bi-trash-fill"></i></button>` : '-'}
+          </td>
+        </tr>`).join('');
+    },
+
+    renderPetugasTable() {
+      const tbody = document.getElementById('mon-petugas-tbody');
+      const rows = this.detail.petugasMonitoring || [];
+      const canManage = Boolean(this.detail.canManageKegiatan);
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="13" class="text-center text-muted py-4">Belum ada petugas monitoring.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map((p, idx) => `
+        <tr>
+          <td>${idx + 1}</td>
+          <td class="fw-semibold">${UI.esc(p.nama_petugas)}</td>
+          <td class="text-nowrap">${p.tipe_petugas === 'Mitra' ? UI.renderStars(p.bintang) : '-'}</td>
+          <td><span class="badge bg-light text-dark border">${UI.esc(p.jabatan)}</span></td>
+          <td><span class="badge ${p.tipe_petugas === 'Mitra' ? 'bg-warning-subtle text-warning-emphasis' : 'bg-primary-subtle text-primary'}">${UI.esc(p.tipe_petugas)}</span></td>
+          <td class="small text-nowrap">${UI.esc(p.tgl_mulai || '-')} s/d ${UI.esc(p.tgl_akhir || '-')}</td>
+          <td class="text-end">${UI.esc(p.target)}</td>
+          <td class="text-end fw-semibold">${UI.esc(p.realisasi)}</td>
+          <td class="text-end fw-semibold">${p.tipe_petugas === 'Mitra' ? UI.formatRp(p.honor_kegiatan) : '-'}</td>
+          <td class="text-end">${p.tipe_petugas === 'Mitra' ? `<span class="fw-bold text-success">${UI.formatRp(p.total_honor_bulan_ini)}</span>${p.jumlah_kegiatan_bulan_ini > 1 ? `<div class="small text-muted" style="font-size:0.7rem;">(${p.jumlah_kegiatan_bulan_ini} keg)</div>` : ''}` : '-'}</td>
+          <td><div class="d-flex align-items-center gap-1"><div class="progress flex-grow-1" style="height:6px;"><div class="progress-bar ${p.progress_persen >= 100 ? 'bg-success' : 'bg-info'}" style="width:${p.progress_persen}%"></div></div><small class="fw-semibold">${p.progress_persen}%</small></div></td>
+          <td>${UI.statusBadge(p.status)}</td>
+          <td class="text-end text-nowrap">
+            ${canManage ? `<button class="btn btn-sm btn-outline-warning py-0 px-2" onclick="MonitoringView.openPetugasModal('${UI.esc(p.assign_id)}')"><i class="bi bi-pencil-fill"></i></button>
+            <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="MonitoringView.deletePetugas('${UI.esc(p.assign_id)}')"><i class="bi bi-trash-fill"></i></button>` : '-'}
+          </td>
+        </tr>`).join('');
+    },
+
+    openTahapModal() {
+      this.resetTahapForm();
+      this.renderTahapManagerTable();
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('tahapModal')).show();
+    },
+
+    resetTahapForm() {
+      const count = ((this.detail && this.detail.tahapList) || []).length;
+      document.getElementById('thp-id').value = '';
+      document.getElementById('thp-urutan').value = count + 1;
+      document.getElementById('thp-nama').value = '';
+      document.getElementById('thp-tipe').value = 'SUB_KEGIATAN';
+      document.getElementById('thp-future').checked = true;
+      document.getElementById('btn-thp-save').textContent = 'Tambah';
+    },
+
+    editTahapRow(tahapId) {
+      const t = (this.detail.tahapList || []).find(x => String(x.tahap_id) === String(tahapId));
+      if (!t) return;
+      document.getElementById('thp-id').value = t.tahap_id;
+      document.getElementById('thp-urutan').value = t.urutan;
+      document.getElementById('thp-nama').value = t.nama_tahap;
+      document.getElementById('thp-tipe').value = t.tipe_tahap;
+      document.getElementById('btn-thp-save').textContent = 'Update';
+    },
+
+    renderTahapManagerTable() {
+      const tbody = document.getElementById('thp-tbody');
+      const list = (this.detail && this.detail.tahapList) || [];
+      tbody.innerHTML = list.map(t => `
+        <tr>
+          <td><strong>#${UI.esc(t.urutan)}</strong></td>
+          <td class="fw-semibold">${UI.esc(t.nama_tahap)}</td>
+          <td><span class="badge ${t.tipe_tahap === 'PETUGAS_MONITORING' ? 'bg-info-subtle text-info' : 'bg-light text-dark border'}">${t.tipe_tahap === 'PETUGAS_MONITORING' ? 'Monitoring Petugas' : 'Sub-Kegiatan'}</span></td>
+          <td class="text-end text-nowrap">
+            <button class="btn btn-sm btn-outline-warning py-0 px-2" onclick="MonitoringView.editTahapRow('${UI.esc(t.tahap_id)}')"><i class="bi bi-pencil"></i></button>
+            <button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="MonitoringView.deleteTahap('${UI.esc(t.tahap_id)}')"><i class="bi bi-trash"></i></button>
+          </td>
+        </tr>`).join('');
+    },
+
+    async saveTahap() {
+      const payload = {
+        tahap_id: document.getElementById('thp-id').value || null,
+        kegiatan_id: this.detail.kegiatan.kegiatan_id,
+        urutan: document.getElementById('thp-urutan').value,
+        nama_tahap: document.getElementById('thp-nama').value.trim(),
+        tipe_tahap: document.getElementById('thp-tipe').value,
+        apply_to_future: document.getElementById('thp-future').checked
+      };
+      if (!payload.nama_tahap) return UI.toast('Nama tahap wajib diisi.', 'warning');
+      try {
+        await ApiClient.call('MON_TAHAP_SAVE', payload, true, 'Menyimpan tahap...');
+        await this.onKegiatanChange();
+        this.resetTahapForm();
+        this.renderTahapManagerTable();
+        UI.toast('Tahap kegiatan berhasil disimpan.', 'success');
+      } catch (e) {}
+    },
+
+    deleteTahap(tahapId) {
+      UI.confirm('Hapus Tahap', 'Hapus tahap ini dari kegiatan?', async () => {
+        try {
+          await ApiClient.call('MON_TAHAP_DELETE', { tahap_id: tahapId, kegiatan_id: this.detail.kegiatan.kegiatan_id, apply_to_future: true }, true, 'Menghapus tahap...');
+          await this.onKegiatanChange();
+          this.renderTahapManagerTable();
+          UI.toast('Tahap dihapus.', 'success');
+        } catch (e) {}
+      });
+    },
+
+    openKegiatanModal() {
+      const allowedTimIds = new Set(this.initData.ketuaTimIds || []);
+      const timOpts = this.initData.isAdmin
+        ? (this.initData.timList || [])
+        : (this.initData.timList || []).filter(t => allowedTimIds.has(String(t.tim_id)));
+
+      const sortedPeg = this.sortAlpha(this.initData.pegawaiOptions || [], 'nama');
+      document.getElementById('keg-tim').innerHTML = timOpts.map(t => `<option value="${UI.esc(t.tim_id)}">${UI.esc(t.nama_tim)}</option>`).join('');
+      document.getElementById('keg-pj').innerHTML = sortedPeg.map(p => `<option value="${UI.esc(p.id)}">${UI.esc(p.nama)}</option>`).join('');
+
+      const activeTim = document.getElementById('mon-select-tim').value;
+      if (activeTim && timOpts.some(t => String(t.tim_id) === String(activeTim))) {
+        document.getElementById('keg-tim').value = activeTim;
+      }
+      document.getElementById('keg-nama').value = '';
+      document.getElementById('keg-tahun').value = new Date().getFullYear();
+      document.getElementById('keg-bulan').value = new Date().getMonth() + 1;
+      document.getElementById('keg-autogen').checked = true;
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('kegiatanModal')).show();
+    },
+
+    async saveKegiatan() {
+      const payload = {
+        tim_id: document.getElementById('keg-tim').value,
+        nama_kegiatan: document.getElementById('keg-nama').value.trim(),
+        pj_id: document.getElementById('keg-pj').value,
+        tahun: document.getElementById('keg-tahun').value,
+        bulan: document.getElementById('keg-bulan').value,
+        tgl_mulai: document.getElementById('keg-mulai').value,
+        tgl_akhir: document.getElementById('keg-akhir').value,
+        auto_generate_sub: document.getElementById('keg-autogen').checked
+      };
+      if (!payload.nama_kegiatan) return UI.toast('Nama kegiatan wajib diisi.', 'warning');
+      try {
+        const res = await ApiClient.call('MON_KEGIATAN_SAVE', payload, true, 'Menyimpan kegiatan...');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('kegiatanModal')).hide();
+        UI.toast(`Kegiatan tersimpan${res.generatedSubCount ? ` (+${res.generatedSubCount} sub otomatis)` : ''}.`, 'success');
+        await this.loadInit(false);
+        document.getElementById('mon-select-tim').value = payload.tim_id;
+        this.onTimChange(res.kegiatan.kegiatan_id);
+      } catch (e) {}
+    },
+
+    openSubModal(subId = null) {
+      const subTahapOpts = (this.detail.tahapList || []).filter(t => t.tipe_tahap !== 'PETUGAS_MONITORING');
+      const sortedPeg = this.sortAlpha(this.initData.pegawaiOptions || [], 'nama');
+      document.getElementById('sub-tahap').innerHTML = subTahapOpts.map(t => `<option value="${UI.esc(t.nama_tahap)}">${UI.esc(t.nama_tahap)}</option>`).join('');
+      document.getElementById('sub-pic').innerHTML = sortedPeg.map(p => `<option value="${UI.esc(p.id)}">${UI.esc(p.nama)}</option>`).join('');
+
+      const ex = subId ? this.detail.subKegiatan.find(s => String(s.sub_id) === String(subId)) : null;
+      document.getElementById('sub-modal-title').textContent = ex ? 'Edit Sub-Kegiatan' : 'Input Sub-Kegiatan Baru';
+      document.getElementById('sub-id').value = ex ? ex.sub_id : '';
+      document.getElementById('sub-tahap').value = ex ? ex.tahap : (this.activeTahapObj && this.activeTahapObj.tipe_tahap !== 'PETUGAS_MONITORING' ? this.activeTahapObj.nama_tahap : (subTahapOpts[0]?.nama_tahap || ''));
+      document.getElementById('sub-pic').value = ex ? ex.pic_id : (AppState.user.pegawai_id || '');
+      document.getElementById('sub-nama').value = ex ? ex.nama_sub : '';
+      document.getElementById('sub-mulai').value = ex ? ex.tgl_mulai : (this.detail.kegiatan.tgl_mulai || '');
+      document.getElementById('sub-akhir').value = ex ? ex.tgl_akhir : (this.detail.kegiatan.tgl_akhir || '');
+      document.getElementById('sub-target').value = ex ? ex.target : 1;
+      document.getElementById('sub-realisasi').value = ex ? ex.realisasi : 0;
+      document.getElementById('sub-drive').value = ex ? ex.link_drive : '';
+      document.getElementById('sub-save-tpl-wrap').classList.toggle('d-none', Boolean(ex));
+      document.getElementById('sub-save-tpl').checked = true;
+
+      this.populateTemplateSelect();
+      this.checkSubDuplicate();
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('subModal')).show();
+    },
+
+    populateTemplateSelect() {
+      const tahap = document.getElementById('sub-tahap').value;
+      const list = ((this.initData && this.initData.templates) || []).filter(t => t.tahap === tahap);
+      document.getElementById('sub-template-picker').innerHTML = '<option value="">-- Pilih template atau ketik manual --</option>' +
+        list.map(t => `<option value="${UI.esc(t.nama_sub)}">${UI.esc(t.nama_sub)}</option>`).join('');
+      this.checkSubDuplicate();
+    },
+
+    applyTemplatePicker() {
+      const v = document.getElementById('sub-template-picker').value;
+      if (v) document.getElementById('sub-nama').value = v;
+      this.checkSubDuplicate();
+    },
+
+    checkSubDuplicate() {
+      const subId = document.getElementById('sub-id').value;
+      const tahap = (document.getElementById('sub-tahap').value || '').trim().toLowerCase();
+      const nama = (document.getElementById('sub-nama').value || '').trim().toLowerCase();
+      const alertEl = document.getElementById('sub-dup-alert');
+      const btn = document.getElementById('btn-save-sub');
+
+      if (!nama || !this.detail) {
+        alertEl.classList.add('d-none');
+        btn.disabled = false;
+        return;
+      }
+
+      const isDup = (this.detail.subKegiatan || []).some(s =>
+        String(s.tahap || '').trim().toLowerCase() === tahap &&
+        String(s.nama_sub || '').trim().toLowerCase() === nama &&
+        String(s.sub_id) !== String(subId || '')
+      );
+
+      alertEl.classList.toggle('d-none', !isDup);
+      btn.disabled = isDup;
+    },
+
+    async saveSub() {
+      const subIdVal = document.getElementById('sub-id').value || null;
+      const payload = {
+        sub_id: subIdVal,
+        kegiatan_id: this.detail.kegiatan.kegiatan_id,
+        tahap: document.getElementById('sub-tahap').value,
+        pic_id: document.getElementById('sub-pic').value,
+        nama_sub: document.getElementById('sub-nama').value.trim(),
+        tgl_mulai: document.getElementById('sub-mulai').value,
+        tgl_akhir: document.getElementById('sub-akhir').value,
+        target: document.getElementById('sub-target').value,
+        realisasi: document.getElementById('sub-realisasi').value,
+        link_drive: document.getElementById('sub-drive').value.trim(),
+        save_as_template: !subIdVal && document.getElementById('sub-save-tpl').checked
+      };
+      if (!payload.nama_sub) return UI.toast('Nama sub-kegiatan wajib diisi.', 'warning');
+      try {
+        await ApiClient.call('MON_SUB_SAVE', payload, true, 'Menyimpan sub-kegiatan...');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('subModal')).hide();
+        UI.toast('Sub-kegiatan tersimpan.', 'success');
+        await this.onKegiatanChange();
+        if (payload.save_as_template) this.loadInit(true);
+      } catch (e) {}
+    },
+
+    deleteSub(subId) {
+      UI.confirm('Hapus Sub-Kegiatan', 'Hapus sub-kegiatan ini permanen?', async () => {
+        try { await ApiClient.call('MON_SUB_DELETE', { sub_id: subId, kegiatan_id: this.detail.kegiatan.kegiatan_id }, true); UI.toast('Dihapus.', 'success'); this.onKegiatanChange(); } catch (e) {}
+      });
+    },
+
+    openPetugasModal(assignId = null) {
+      const ex = assignId ? this.detail.petugasMonitoring.find(p => String(p.assign_id) === String(assignId)) : null;
+      const hInfo = this.detail.honorInfo || {};
+      document.getElementById('ptg-modal-title').textContent = ex ? 'Edit Petugas Monitoring' : 'Input Petugas Monitoring';
+      document.getElementById('ptg-id').value = ex ? ex.assign_id : '';
+      document.getElementById('ptg-tipe').value = ex ? ex.tipe_petugas : 'Mitra';
+      document.getElementById('ptg-jabatan').value = ex ? ex.jabatan : 'PPL';
+      document.getElementById('ptg-mulai').value = ex ? ex.tgl_mulai : (this.detail.kegiatan.tgl_mulai || '');
+      document.getElementById('ptg-akhir').value = ex ? ex.tgl_akhir : (this.detail.kegiatan.tgl_akhir || '');
+      document.getElementById('ptg-target').value = ex ? ex.target : 0;
+      document.getElementById('ptg-realisasi').value = ex ? ex.realisasi : 0;
+      document.getElementById('ptg-tahun').value = ex ? ex.periode_tahun : hInfo.tahun;
+      document.getElementById('ptg-bulan').value = ex ? ex.periode_bulan : hInfo.bulan;
+      document.getElementById('ptg-honor').value = ex ? ex.honor_kegiatan : 0;
+      this.onTipeChange(ex ? ex.ref_petugas_id : null);
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('petugasModal')).show();
+    },
+
+    onTipeChange(selectedId = null) {
+      const tipe = document.getElementById('ptg-tipe').value;
+      const assignId = document.getElementById('ptg-id').value;
+      const sel = document.getElementById('ptg-ref');
+      const rawOpts = tipe === 'Mitra' ? (this.initData.mitraOptions || []) : (this.initData.pegawaiOptions || []);
+      const opts = this.sortAlpha(rawOpts, 'nama');
+
+      const usedSet = new Set(
+        ((this.detail && this.detail.petugasMonitoring) || [])
+          .filter(p => String(p.tipe_petugas) === String(tipe) && String(p.assign_id) !== String(assignId || ''))
+          .map(p => String(p.ref_petugas_id))
+      );
+
+      sel.innerHTML = opts.map(o => {
+        const already = usedSet.has(String(o.id));
+        const label = tipe === 'Mitra'
+          ? `${o.nama} - ${o.kecamatan || '-'} - ${this.formatStarCode(o.bintang)}`
+          : `${o.nama}${o.jabatan ? ' (' + o.jabatan + ')' : ''}`;
+        return `<option value="${UI.esc(o.id)}" ${already ? 'disabled' : ''}>${UI.esc(label)}${already ? ' — [Sudah Terdaftar]' : ''}</option>`;
+      }).join('');
+
+      if (selectedId && !usedSet.has(String(selectedId))) {
+        sel.value = selectedId;
+      } else {
+        const firstAvailable = opts.find(o => !usedSet.has(String(o.id)));
+        if (firstAvailable) sel.value = firstAvailable.id;
+      }
+
+      document.getElementById('ptg-honor-box').classList.toggle('d-none', tipe !== 'Mitra');
+      this.updateHonorPreview();
+    },
+
+    updateHonorPreview() {
+      const tipe = document.getElementById('ptg-tipe').value;
+      const btn = document.getElementById('btn-save-ptg');
+      if (tipe !== 'Mitra') { btn.disabled = false; return; }
+      const idMitra = document.getElementById('ptg-ref').value;
+      const assignId = document.getElementById('ptg-id').value;
+      const honorBaru = Number(document.getElementById('ptg-honor').value) || 0;
+      const hInfo = this.detail.honorInfo || {};
+      const maxHonor = Number(hInfo.honor_maksimal) || 3551000;
+      const entry = (hInfo.mitraHonorMap && hInfo.mitraHonorMap[String(idMitra)]) || { total: 0, rincian: [] };
+      const existingTotal = entry.rincian.filter(r => !assignId || String(r.assign_id) !== String(assignId)).reduce((s, r) => s + (Number(r.honor) || 0), 0);
+      const projected = existingTotal + honorBaru;
+      const box = document.getElementById('ptg-honor-preview');
+      if (projected > maxHonor) {
+        box.className = 'alert alert-danger small py-2 mb-0';
+        box.innerHTML = `<strong><i class="bi bi-exclamation-octagon me-1"></i>HONOR MELEBIHI PLAFON!</strong><br>Akumulasi: <strong>${UI.formatRp(projected)}</strong> | Maks: ${UI.formatRp(maxHonor)}`;
+        btn.disabled = true;
+      } else {
+        box.className = 'alert alert-success small py-2 mb-0';
+        box.innerHTML = `<i class="bi bi-check-circle me-1"></i> Total Bulan Ini: <strong>${UI.formatRp(projected)}</strong> | Sisa: <strong>${UI.formatRp(maxHonor - projected)}</strong>`;
+        btn.disabled = false;
+      }
+    },
+
+    async savePetugas() {
+      const payload = {
+        assign_id: document.getElementById('ptg-id').value || null,
+        kegiatan_id: this.detail.kegiatan.kegiatan_id,
+        tipe_petugas: document.getElementById('ptg-tipe').value,
+        ref_petugas_id: document.getElementById('ptg-ref').value,
+        jabatan: document.getElementById('ptg-jabatan').value,
+        tgl_mulai: document.getElementById('ptg-mulai').value,
+        tgl_akhir: document.getElementById('ptg-akhir').value,
+        target: document.getElementById('ptg-target').value,
+        realisasi: document.getElementById('ptg-realisasi').value,
+        periode_tahun: document.getElementById('ptg-tahun').value,
+        periode_bulan: document.getElementById('ptg-bulan').value,
+        honor_kegiatan: document.getElementById('ptg-honor').value
+      };
+      try {
+        await ApiClient.call('MON_PETUGAS_SAVE', payload, true, 'Menyimpan petugas...');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('petugasModal')).hide();
+        UI.toast('Petugas berhasil disimpan.', 'success');
+        this.onKegiatanChange();
+      } catch (e) {}
+    },
+
+    deletePetugas(assignId) {
+      UI.confirm('Hapus Petugas', 'Hapus petugas ini dari kegiatan?', async () => {
+        try { await ApiClient.call('MON_PETUGAS_DELETE', { assign_id: assignId, kegiatan_id: this.detail.kegiatan.kegiatan_id }, true); UI.toast('Dihapus.', 'success'); this.onKegiatanChange(); } catch (e) {}
+      });
+    },
+
+    async updateHonorMax() {
+      const hInfo = (this.detail && this.detail.honorInfo) || (this.initData && this.initData.defaultHonorConfig) || {};
+      try {
+        await ApiClient.call('MON_HONOR_SAVE', { tahun: hInfo.tahun || new Date().getFullYear(), bulan: hInfo.bulan || (new Date().getMonth() + 1), honor_maksimal: document.getElementById('mon-honor-max-input').value }, true);
+        UI.toast('Plafon honor diperbarui.', 'success');
+        if (this.detail) this.onKegiatanChange();
+      } catch (e) {}
+    },
+
+    openTemplateModal() {
+      const subTahap = ((this.detail && this.detail.tahapList) || [{ nama_tahap: '1. Tahap Persiapan' }, { nama_tahap: '2. Tahap Pelaksanaan' }, { nama_tahap: '4. Tahap Pembayaran' }])
+        .filter(t => t.tipe_tahap !== 'PETUGAS_MONITORING');
+      document.getElementById('tpl-tahap').innerHTML = subTahap.map(t => `<option value="${UI.esc(t.nama_tahap)}">${UI.esc(t.nama_tahap)}</option>`).join('');
+      this.renderTemplateTable();
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('templateModal')).show();
+    },
+
+    renderTemplateTable() {
+      const list = (this.initData && this.initData.templates) || [];
+      document.getElementById('tpl-tbody').innerHTML = list.length ? list.map(t => `
+        <tr>
+          <td><span class="badge bg-light text-dark border">${UI.esc(t.tahap)}</span></td>
+          <td class="fw-semibold">${UI.esc(t.nama_sub)}</td>
+          <td>${(t.is_default_auto === true || String(t.is_default_auto).toUpperCase() === 'TRUE') ? '<span class="badge bg-success-subtle text-success">Ya</span>' : '<span class="badge bg-secondary-subtle text-secondary">Manual</span>'}</td>
+          <td class="text-end"><button class="btn btn-sm btn-outline-danger py-0 px-2" onclick="MonitoringView.deleteTemplate('${UI.esc(t.template_id)}')"><i class="bi bi-trash"></i></button></td>
+        </tr>`).join('') : '<tr><td colspan="4" class="text-center text-muted py-3">Kosong</td></tr>';
+    },
+
+    async saveTemplate() {
+      const nama = document.getElementById('tpl-nama').value.trim();
+      if (!nama) return UI.toast('Nama sub-kegiatan wajib diisi.', 'warning');
+      try {
+        await ApiClient.call('MON_TEMPLATE_SAVE', { tahap: document.getElementById('tpl-tahap').value, nama_sub: nama, is_default_auto: document.getElementById('tpl-auto').checked }, true);
+        document.getElementById('tpl-nama').value = '';
+        await this.loadInit(true);
+        this.renderTemplateTable();
+        UI.toast('Template ditambahkan.', 'success');
+      } catch (e) {}
+    },
+
+    async deleteTemplate(id) {
+      try { await ApiClient.call('MON_TEMPLATE_DELETE', { template_id: id }, true); await this.loadInit(true); this.renderTemplateTable(); } catch (e) {}
+    },
+
+    exportExcel() {
+      if (!this.detail) return UI.toast('Pilih kegiatan terlebih dahulu.', 'warning');
+      const wb = XLSX.utils.book_new();
+      const subRows = (this.detail.subKegiatan || []).map((s, i) => ({ No: i + 1, Tahap: s.tahap, 'Sub Kegiatan': s.nama_sub, PIC: s.nama_pic, Mulai: s.tgl_mulai, Akhir: s.tgl_akhir, Target: s.target, Realisasi: s.realisasi, 'Progres (%)': s.progress_persen, Status: s.status }));
+      const ptgRows = (this.detail.petugasMonitoring || []).map((p, i) => ({ No: i + 1, Petugas: p.nama_petugas, Status: p.tipe_petugas, Jabatan: p.jabatan, Target: p.target, Realisasi: p.realisasi, 'Progres (%)': p.progress_persen, 'Honor Keg': p.honor_kegiatan, 'Total Honor Bln': p.total_honor_bulan_ini }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(subRows.length ? subRows : [{ Info: 'Kosong' }]), 'Sub_Kegiatan');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ptgRows.length ? ptgRows : [{ Info: 'Kosong' }]), 'Petugas');
+      XLSX.writeFile(wb, `Monitoring_${this.detail.kegiatan.nama_kegiatan.replace(/\s+/g, '_')}.xlsx`);
+    },
+
+    exportPdf() {
+      if (!this.detail) return UI.toast('Pilih kegiatan terlebih dahulu.', 'warning');
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'landscape' });
+      const k = this.detail.kegiatan;
+      doc.setFontSize(13); doc.text(`MONITORING KINERJA — ${k.nama_kegiatan}`, 14, 15);
+      doc.autoTable({ startY: 22, head: [['Tahap', 'Sub Kegiatan', 'PIC', 'Waktu', 'Target', 'Realisasi', 'Progres', 'Status']], body: (this.detail.subKegiatan || []).map(s => [s.tahap, s.nama_sub, s.nama_pic, `${s.tgl_mulai} s/d ${s.tgl_akhir}`, s.target, s.realisasi, `${s.progress_persen}%`, s.status]), styles: { fontSize: 8 }, headStyles: { fillColor: [15, 41, 66] } });
+      doc.autoTable({ startY: (doc.lastAutoTable?.finalY || 30) + 8, head: [['Petugas', 'Tipe', 'Jabatan', 'Target', 'Realisasi', 'Progres', 'Honor Keg', 'Total Honor Bln', 'Status']], body: (this.detail.petugasMonitoring || []).map(p => [p.nama_petugas, p.tipe_petugas, p.jabatan, p.target, p.realisasi, `${p.progress_persen}%`, p.tipe_petugas === 'Mitra' ? UI.formatRp(p.honor_kegiatan) : '-', p.tipe_petugas === 'Mitra' ? UI.formatRp(p.total_honor_bulan_ini) : '-', p.status]), styles: { fontSize: 8 }, headStyles: { fillColor: [29, 111, 165] } });
+      doc.save(`Monitoring_${k.nama_kegiatan.replace(/\s+/g, '_')}.pdf`);
+    }
+  };
+</script>

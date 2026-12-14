@@ -1,0 +1,68 @@
+<section id="view-audit" class="app-view d-none">
+  <div class="card-clean p-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <div class="d-flex gap-2">
+        <input type="text" id="aud-search" class="form-control form-control-sm" style="width:240px;" placeholder="Cari user, modul, keterangan, target..." oninput="AuditView.render()">
+        <select id="aud-modul" class="form-select form-select-sm" style="width:170px;" onchange="AuditView.render()">
+          <option value="">Semua Modul</option>
+        </select>
+      </div>
+      <button class="btn btn-sm btn-outline-secondary" onclick="AuditView.load()"><i class="bi bi-arrow-clockwise me-1"></i> Refresh Log</button>
+    </div>
+
+    <div class="table-responsive">
+      <table class="table table-hover table-compact mb-0">
+        <thead>
+          <tr>
+            <th>Waktu</th>
+            <th>Pengguna (NIP)</th>
+            <th>Role</th>
+            <th>Modul</th>
+            <th>Keterangan Aktivitas</th>
+            <th>Target ID</th>
+          </tr>
+        </thead>
+        <tbody id="aud-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<script>
+  const AuditView = {
+    logs: [],
+    async load() {
+      try {
+        const res = await ApiClient.call('MASTER_AUDIT_LIST', { limit: 200 }, true, 'Memuat Log Aktivitas...');
+        this.logs = res.logs || [];
+        const moduls = Array.from(new Set(this.logs.map(l => l.modul))).sort();
+        document.getElementById('aud-modul').innerHTML = '<option value="">Semua Modul</option>' +
+          moduls.map(m => `<option value="${UI.esc(m)}">${UI.esc(m)}</option>`).join('');
+        this.render();
+      } catch (e) {}
+    },
+    render() {
+      const q = (document.getElementById('aud-search').value || '').toLowerCase();
+      const mod = document.getElementById('aud-modul').value;
+      const rows = this.logs.filter(l => {
+        const mm = !mod || l.modul === mod;
+        const mq = !q || `${l.nama_user} ${l.nip_user} ${l.modul} ${l.keterangan} ${l.target_id}`.toLowerCase().includes(q);
+        return mm && mq;
+      });
+      const tbody = document.getElementById('aud-tbody');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Belum ada log aktivitas.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(l => `
+        <tr>
+          <td class="small text-nowrap text-muted">${UI.esc(l.timestamp)}</td>
+          <td class="small"><div class="fw-semibold">${UI.esc(l.nama_user)}</div><div class="text-muted">${UI.esc(l.nip_user)}</div></td>
+          <td><span class="badge bg-light text-dark border">${UI.esc(l.role)}</span></td>
+          <td><span class="badge bg-primary-subtle text-primary">${UI.esc(l.modul)}</span></td>
+          <td class="small">${UI.esc(l.keterangan || '-')}</td>
+          <td class="small text-muted">${UI.esc(l.target_id)}</td>
+        </tr>`).join('');
+    }
+  };
+</script>

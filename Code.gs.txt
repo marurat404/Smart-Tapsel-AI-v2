@@ -1,0 +1,17 @@
+function doGet(e) {
+  const template = HtmlService.createTemplateFromFile('Index');
+  template.appEnv = PropertiesService.getScriptProperties().getProperty('APP_ENV') || 'PRODUCTION';
+  return template.evaluate()
+    .setTitle('SMART TAPSEL — Sistem Monitoring Aktivitas & Reportase Tim')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+function include(filename) {
+  try {
+    return HtmlService.createHtmlOutputFromFile(filename).getContent();
+  } catch (e) {
+    Logger.log('[INCLUDE_MISSING] File HTML tidak ditemukan: ' + filename);
+    return '<!-- File HTML belum ditemukan: ' + filename + ' -->';
+  }
+}

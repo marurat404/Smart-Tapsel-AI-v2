@@ -1,0 +1,621 @@
+<script>
+  const CHEAT_ALLOWED_VIEWS = ['smartai', 'struktur', 'links', 'laporan', 'statistik_laporan', 'album', 'idcard'];
+
+  const AppState = {
+    token: sessionStorage.getItem('ST2_TOKEN') || '',
+    user: JSON.parse(sessionStorage.getItem('ST2_USER') || 'null'),
+    cheatActive: sessionStorage.getItem('ST2_CHEAT_VIEW') === '1',
+    menuConfig: {},
+    activeView: 'dashboard',
+    pendingView: null,
+    maintBypassView: null
+  };
+
+  function applyCheatReadOnlyDom() {
+    const isReadOnlyCheat = Boolean(AppState.cheatActive && !AppState.token);
+    if (!isReadOnlyCheat) return;
+
+    const views = ['view-smartai', 'view-struktur', 'view-links', 'view-laporan', 'view-statistik_laporan', 'view-album', 'view-idcard'];
+    views.forEach((vId) => {
+      const sec = document.getElementById(vId);
+      if (!sec) return;
+      sec.querySelectorAll('button, input[type="file"]').forEach((el) => {
+        if (el.closest('.modal')) return;
+        const txt = (el.textContent || '').trim().toLowerCase();
+        const isActionBtn =
+          el.classList.contains('btn-primary') ||
+          el.classList.contains('btn-success') ||
+          el.classList.contains('btn-danger') ||
+          el.classList.contains('btn-warning') ||
+          el.classList.contains('btn-info') ||
+          /tambah|edit|hapus|upload|import|template|generate|cetak|kelola|simpan/.test(txt);
+        if (isActionBtn) {
+          el.classList.add('d-none');
+          el.disabled = true;
+        }
+      });
+      sec.querySelectorAll('table').forEach((tbl) => {
+        if (tbl.closest('.modal')) return;
+        tbl.querySelectorAll('tr').forEach((tr) => {
+          const cells = tr.children;
+          if (cells.length > 1) {
+            const lastCell = cells[cells.length - 1];
+            const hText = (lastCell.textContent || '').trim().toLowerCase();
+            if (hText === 'aksi' || lastCell.querySelector('.bi-trash, .bi-pencil, .bi-pencil-square')) {
+              lastCell.classList.add('d-none');
+            }
+          }
+        });
+      });
+    });
+  }
+
+  (function installCheatListener() {
+    let buffer = '';
+    const secret = 'TAPSELVIEW';
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.shiftKey && String(e.key).toLowerCase() === 'k') {
+        e.preventDefault();
+        AppState.cheatActive = !AppState.cheatActive;
+        sessionStorage.setItem('ST2_CHEAT_VIEW', AppState.cheatActive ? '1' : '0');
+        UI.toast(AppState.cheatActive ? 'Mode Cheat Preview (Read-Only) aktif.' : 'Mode Cheat Preview dinonaktifkan.', AppState.cheatActive ? 'info' : 'secondary');
+        if (AppState.cheatActive) RouterUI.navigate('smartai');
+        else RouterUI.navigate('dashboard');
+        return;
+      }
+
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
+
+      if (e.key && e.key.length === 1) {
+        buffer = (buffer + e.key.toUpperCase()).slice(-secret.length);
+        if (buffer === secret) {
+          buffer = '';
+          AppState.cheatActive = true;
+          sessionStorage.setItem('ST2_CHEAT_VIEW', '1');
+          UI.toast('Cheat aktif: menu terbuka dalam mode lihat saja (tanpa tombol aksi).', 'info');
+          RouterUI.navigate('smartai');
+        }
+      }
+    });
+  })();
+
+  const ApiClient = {
+    call(action, payload = {}, showLoader = true, loaderMsg = 'Memproses...') {
+      if (showLoader) UI.showLoading(loaderMsg);
+      return new Promise((resolve, reject) => {
+        if (typeof google === 'undefined' || !google.script || !google.script.run) {
+          if (showLoader) UI.hideLoading();
+          const msg = 'Koneksi google.script.run tidak tersedia. Buka aplikasi melalui URL Web App.';
+          UI.toast(msg, 'danger');
+          return reject({ code: 500, message: msg });
+        }
+
+        google.script.run
+          .withSuccessHandler((res) => {
+            if (showLoader) UI.hideLoading();
+            if (!res) {
+              UI.toast('Respons server kosong.', 'danger');
+              return reject({ code: 500, message: 'Respons server kosong.' });
+            }
+            if (!res.success) {
+              if (res.code === 401 && action !== 'AUTH_LOGIN') {
+                AuthUI.clearSession();
+                UI.toast(res.message || 'Sesi berakhir. Silakan login kembali.', 'warning');
+                AuthUI.openLoginModal('login');
+              } else {
+                UI.toast(res.message || 'Terjadi kesalahan.', 'danger');
+              }
+              return reject(res);
+            }
+            resolve(res.data);
+          })
+          .withFailureHandler((err) => {
+            if (showLoader) UI.hideLoading();
+            const msg = (err && err.message) ? err.message : 'Gagal terhubung ke server Apps Script.';
+            UI.toast(msg, 'danger');
+            reject({ code: 500, message: msg });
+          })
+          .apiDispatch(action, payload, AppState.token);
+      });
+    }
+  };
+
+  const UI = {
+    _imgCache: new Map(),
+
+    showLoading(text = 'Memuat data...') {
+      const txt = document.getElementById('loader-text');
+      const el = document.getElementById('global-loader');
+      if (txt) txt.textContent = text;
+      if (el) el.classList.remove('d-none');
+    },
+    hideLoading() {
+      const el = document.getElementById('global-loader');
+      if (el) el.classList.add('d-none');
+    },
+    toast(message, type = 'primary') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const id = 'toast-' + Date.now();
+      const bgMap = {
+        success: 'text-bg-success', danger: 'text-bg-danger',
+        warning: 'text-bg-warning', info: 'text-bg-info', primary: 'text-bg-primary',
+        secondary: 'text-bg-secondary'
+      };
+      const cls = bgMap[type] || 'text-bg-primary';
+      container.insertAdjacentHTML('beforeend',
+        '<div id="' + id + '" class="toast align-items-center ' + cls + ' border-0" role="alert">' +
+          '<div class="d-flex">' +
+            '<div class="toast-body small">' + this.esc(message) + '</div>' +
+            '<button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>' +
+          '</div>' +
+        '</div>'
+      );
+      const el = document.getElementById(id);
+      if (el && typeof bootstrap !== 'undefined' && bootstrap.Toast) {
+        new bootstrap.Toast(el, { delay: 4500 }).show();
+        el.addEventListener('hidden.bs.toast', () => el.remove());
+      }
+    },
+    confirm(title, message, onConfirm) {
+      document.getElementById('confirm-modal-title').textContent = title;
+      document.getElementById('confirm-modal-body').textContent = message;
+      const modalEl = document.getElementById('globalConfirmModal');
+      const btn = document.getElementById('confirm-modal-btn');
+      const newBtn = btn.cloneNode(true);
+      btn.parentNode.replaceChild(newBtn, btn);
+      newBtn.addEventListener('click', () => {
+        if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+          bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+        }
+        if (typeof onConfirm === 'function') onConfirm();
+      });
+      if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+    },
+    esc(str) {
+      return String(str === null || str === undefined ? '' : str)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    },
+    formatRp(num) {
+      return 'Rp ' + (Number(num) || 0).toLocaleString('id-ID');
+    },
+    renderStars(count) {
+      const n = Math.min(5, Math.max(0, Number(count) || 0));
+      return '<span class="text-warning">' + '★'.repeat(n) + '</span><span class="text-muted opacity-25">' + '★'.repeat(5 - n) + '</span>';
+    },
+    statusBadge(status) {
+      const map = {
+        'Selesai': 'bg-success-subtle text-success border border-success-subtle',
+        'On Proses': 'bg-primary-subtle text-primary border border-primary-subtle',
+        'Terlambat': 'bg-danger-subtle text-danger border border-danger-subtle',
+        'Belum Mulai': 'bg-secondary-subtle text-secondary border border-secondary-subtle'
+      };
+      const cls = map[status] || 'bg-light text-dark border';
+      return '<span class="badge rounded-pill ' + cls + '">' + this.esc(status || '-') + '</span>';
+    },
+
+    avatar(fileId, nama) {
+      const initial = String(nama || '?').trim().charAt(0).toUpperCase();
+      if (!fileId) {
+        return '<div class="rounded-circle bg-primary-subtle text-primary fw-bold d-inline-flex align-items-center justify-content-center" style="width:36px;height:36px;font-size:0.82rem;">' + this.esc(initial) + '</div>';
+      }
+      const cached = this._imgCache.get(fileId);
+      const src = cached || ('https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w160');
+      return '<img src="' + this.esc(src) + '" data-fid="' + this.esc(fileId) + '" data-title="' + this.esc(nama) + '" data-url="" data-init="' + this.esc(initial) + '" data-mode="avatar" class="rounded-circle object-fit-cover border shadow-sm" style="width:36px;height:36px;cursor:pointer;" onclick="UI.openLightboxEl(this)" onerror="UI.loadDriveImgFallback(this)">';
+    },
+
+    drivePhoto(fileId, title, driveUrl) {
+      if (!fileId) return '<span class="text-muted small">-</span>';
+      const cached = this._imgCache.get(fileId);
+      const src = cached || ('https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w300');
+      return '<img src="' + this.esc(src) + '" data-fid="' + this.esc(fileId) + '" data-title="' + this.esc(title) + '" data-url="' + this.esc(driveUrl) + '" data-mode="photo" class="rounded border object-fit-cover shadow-sm" style="width:62px;height:44px;cursor:pointer;" onclick="UI.openLightboxEl(this)" onerror="UI.loadDriveImgFallback(this)">';
+    },
+
+    async loadDriveImgFallback(imgEl) {
+      const fid = imgEl.getAttribute('data-fid');
+      if (!fid || imgEl.dataset.proxyTried === '1') {
+        if (imgEl.getAttribute('data-mode') === 'avatar') {
+          const div = document.createElement('div');
+          div.className = 'rounded-circle bg-secondary-subtle text-secondary fw-bold d-inline-flex align-items-center justify-content-center';
+          div.style.cssText = 'width:36px;height:36px;font-size:0.82rem;';
+          div.textContent = imgEl.getAttribute('data-init') || '?';
+          imgEl.replaceWith(div);
+        }
+        return;
+      }
+      imgEl.dataset.proxyTried = '1';
+      if (this._imgCache.has(fid)) { imgEl.src = this._imgCache.get(fid); return; }
+      try {
+        const res = await ApiClient.call('DOC_GET_IMAGE_PROXY', { file_id: fid }, false);
+        if (res && res.dataUri) { this._imgCache.set(fid, res.dataUri); imgEl.src = res.dataUri; return; }
+      } catch (e) {}
+      if (imgEl.getAttribute('data-mode') === 'avatar') {
+        const div = document.createElement('div');
+        div.className = 'rounded-circle bg-secondary-subtle text-secondary fw-bold d-inline-flex align-items-center justify-content-center';
+        div.style.cssText = 'width:36px;height:36px;font-size:0.82rem;';
+        div.textContent = imgEl.getAttribute('data-init') || '?';
+        imgEl.replaceWith(div);
+      }
+    },
+
+    openLightboxEl(el) {
+      this.openLightbox(el.getAttribute('data-fid'), el.getAttribute('data-title'), el.getAttribute('data-url'));
+    },
+
+    async openLightbox(fileId, title, driveUrl) {
+      let modalEl = document.getElementById('globalLightboxModal');
+      if (!modalEl) {
+        document.body.insertAdjacentHTML('beforeend',
+          '<div class="modal fade" id="globalLightboxModal" tabindex="-1" aria-hidden="true">' +
+            '<div class="modal-dialog modal-dialog-centered modal-lg">' +
+              '<div class="modal-content border-0 shadow-lg overflow-hidden">' +
+                '<div class="modal-header py-2 bg-dark text-white">' +
+                  '<h6 class="modal-title small fw-bold text-truncate" id="lb-title">Pratinjau Foto</h6>' +
+                  '<button type="button" class="btn-close btn-close-white btn-sm" data-bs-dismiss="modal"></button>' +
+                '</div>' +
+                '<div class="modal-body bg-black text-center p-2" style="min-height:260px;">' +
+                  '<div id="lb-spinner" class="py-5 text-white-50 small"><div class="spinner-border spinner-border-sm me-2"></div>Memuat foto...</div>' +
+                  '<img id="lb-img" class="img-fluid rounded d-none" style="max-height:72vh;">' +
+                '</div>' +
+                '<div class="modal-footer py-2 justify-content-between bg-light">' +
+                  '<small class="text-muted">Pratinjau aman melalui Drive Kantor</small>' +
+                  '<a id="lb-drive-link" href="#" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary d-none"><i class="bi bi-box-arrow-up-right me-1"></i> Buka di Drive</a>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+        modalEl = document.getElementById('globalLightboxModal');
+      }
+
+      document.getElementById('lb-title').textContent = title || 'Pratinjau Foto';
+      const linkEl = document.getElementById('lb-drive-link');
+      if (driveUrl) { linkEl.href = driveUrl; linkEl.classList.remove('d-none'); } else { linkEl.classList.add('d-none'); }
+
+      const img = document.getElementById('lb-img');
+      const spin = document.getElementById('lb-spinner');
+      img.classList.add('d-none');
+      spin.classList.remove('d-none');
+      if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      }
+
+      let src = this._imgCache.get(fileId);
+      if (!src) {
+        try {
+          const res = await ApiClient.call('DOC_GET_IMAGE_PROXY', { file_id: fileId }, false);
+          if (res && res.dataUri) { src = res.dataUri; this._imgCache.set(fileId, src); }
+        } catch (e) {}
+      }
+      img.src = src || ('https://drive.google.com/thumbnail?id=' + encodeURIComponent(fileId) + '&sz=w1200');
+      img.onload = () => { spin.classList.add('d-none'); img.classList.remove('d-none'); };
+    },
+
+    async compressImage(file, maxWidth = 1080, quality = 0.84) {
+      if (typeof createImageBitmap === 'function') {
+        try {
+          const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          const scale = Math.min(1, maxWidth / Math.max(bmp.width, bmp.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(bmp.width * scale));
+          canvas.height = Math.max(1, Math.round(bmp.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+          bmp.close();
+          return { base64: canvas.toDataURL('image/jpeg', quality), mimeType: 'image/jpeg' };
+        } catch (e) {}
+      }
+
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            const scale = Math.min(1, maxWidth / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve({ base64: canvas.toDataURL('image/jpeg', quality), mimeType: 'image/jpeg' });
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+  };
+
+  const AuthUI = {
+    switchAuthTab(tabName) {
+      const loginForm = document.getElementById('login-form');
+      const forgotForm = document.getElementById('forgot-form');
+      const changeForm = document.getElementById('change-pass-form');
+
+      if (loginForm) loginForm.classList.toggle('d-none', tabName !== 'login');
+      if (forgotForm) forgotForm.classList.toggle('d-none', tabName !== 'forgot');
+      if (changeForm) changeForm.classList.toggle('d-none', tabName !== 'change');
+
+      document.getElementById('tab-auth-login')?.classList.toggle('active', tabName === 'login');
+      document.getElementById('tab-auth-forgot')?.classList.toggle('active', tabName === 'forgot');
+      document.getElementById('tab-auth-change')?.classList.toggle('active', tabName === 'change');
+    },
+
+    renderTopbar() {
+      const area = document.getElementById('auth-topbar-area');
+      if (!area) return;
+      const locks = document.querySelectorAll('.lock-icon');
+      const adminSec = document.getElementById('nav-admin-section');
+      const liChange = document.getElementById('li-auth-change');
+
+      if (AppState.user && AppState.token) {
+        locks.forEach((i) => i.classList.add('d-none'));
+        if (liChange) liChange.classList.remove('d-none');
+        if (adminSec) {
+          const isAdmin = ['Super Admin', 'Admin'].includes(AppState.user.role);
+          adminSec.classList.toggle('d-none', !isAdmin);
+        }
+        area.innerHTML =
+          '<div class="d-flex align-items-center gap-2">' +
+            '<div class="text-end d-none d-sm-block">' +
+              '<div class="fw-semibold small lh-1">' + UI.esc(AppState.user.nama_lengkap) + '</div>' +
+              '<small class="text-muted" style="font-size:0.71rem;">NIP: ' + UI.esc(AppState.user.nip_baru) + ' • <span class="text-primary fw-semibold">' + UI.esc(AppState.user.role) + '</span></small>' +
+            '</div>' +
+            '<button type="button" class="btn btn-outline-primary btn-sm" onclick="AuthUI.openLoginModal(\'change\')" title="Ganti Password">' +
+              '<i class="bi bi-key"></i> <span class="d-none d-md-inline">Ganti Pass</span>' +
+            '</button>' +
+            '<button type="button" class="btn btn-outline-danger btn-sm" onclick="AuthUI.logout()">' +
+              '<i class="bi bi-box-arrow-right"></i> <span class="d-none d-md-inline">Logout</span>' +
+            '</button>' +
+          '</div>';
+      } else {
+        locks.forEach((i) => i.classList.toggle('d-none', AppState.cheatActive));
+        if (liChange) liChange.classList.add('d-none');
+        if (adminSec) adminSec.classList.add('d-none');
+        const cheatBadge = AppState.cheatActive
+          ? '<span class="badge bg-info text-dark" title="Mode Cheat Read-Only Aktif">Cheat View</span>'
+          : '';
+        area.innerHTML =
+          cheatBadge +
+          '<button type="button" id="btn-top-login" class="btn btn-warning btn-sm fw-semibold text-dark px-3" onclick="AuthUI.openLoginModal(\'login\')">' +
+            '<i class="bi bi-box-arrow-in-right me-1"></i> Login' +
+          '</button>';
+      }
+    },
+
+    openLoginModal(defaultTab = 'login') {
+      const isLoggedIn = Boolean(AppState.user && AppState.token);
+      const targetTab = (defaultTab === 'change' && !isLoggedIn) ? 'login' : defaultTab;
+
+      document.getElementById('login-form')?.reset();
+      document.getElementById('forgot-step1-form')?.reset();
+      document.getElementById('forgot-step2-form')?.reset();
+      document.getElementById('forgot-step2-form')?.classList.add('d-none');
+      document.getElementById('change-pass-form')?.reset();
+
+      this.switchAuthTab(targetTab);
+      const modalEl = document.getElementById('loginModal');
+      if (!modalEl) return;
+      if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+      } else {
+        modalEl.classList.add('show');
+        modalEl.style.display = 'block';
+      }
+      setTimeout(() => {
+        if (targetTab === 'login') document.getElementById('login-nip')?.focus();
+        else if (targetTab === 'forgot') document.getElementById('forgot-nip')?.focus();
+        else if (targetTab === 'change') document.getElementById('chg-old-password')?.focus();
+      }, 250);
+    },
+
+    togglePassword(inputId = 'login-password', iconId = 'login-eye-icon') {
+      const inp = document.getElementById(inputId);
+      const icon = document.getElementById(iconId);
+      if (!inp || !icon) return;
+      const isPass = inp.type === 'password';
+      inp.type = isPass ? 'text' : 'password';
+      icon.className = isPass ? 'bi bi-eye-slash' : 'bi bi-eye';
+    },
+
+    async submitLogin(e) {
+      e.preventDefault();
+      const nip = document.getElementById('login-nip').value.trim();
+      const password = document.getElementById('login-password').value;
+      try {
+        const res = await ApiClient.call('AUTH_LOGIN', { nip, password }, true, 'Memverifikasi NIP...');
+        AppState.token = res.token;
+        AppState.user = res.user;
+        AppState.cheatActive = false;
+        sessionStorage.removeItem('ST2_CHEAT_VIEW');
+        if (res.menuConfig) AppState.menuConfig = res.menuConfig;
+        sessionStorage.setItem('ST2_TOKEN', res.token);
+        sessionStorage.setItem('ST2_USER', JSON.stringify(res.user));
+
+        const modalEl = document.getElementById('loginModal');
+        if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+          bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+        }
+        this.renderTopbar();
+        RouterUI.renderMaintenanceBadges();
+        UI.toast('Selamat datang, ' + res.user.nama_lengkap + '!', 'success');
+
+        if (AppState.pendingView) {
+          const v = AppState.pendingView;
+          AppState.pendingView = null;
+          RouterUI.navigate(v);
+        }
+      } catch (err) {}
+    },
+
+    async submitRequestResetCode(e) {
+      e.preventDefault();
+      const nip = document.getElementById('forgot-nip').value.trim();
+      if (!nip) return UI.toast('NIP wajib diisi.', 'warning');
+      try {
+        const res = await ApiClient.call('AUTH_FORGOT_REQUEST', { nip }, true, 'Mengirim kode reset ke email...');
+        UI.toast(res.message || 'Kode reset dikirim ke email.', 'success');
+        document.getElementById('forgot-step2-form')?.classList.remove('d-none');
+        document.getElementById('forgot-code')?.focus();
+      } catch (err) {}
+    },
+
+    async submitConfirmResetPassword(e) {
+      e.preventDefault();
+      const nip = document.getElementById('forgot-nip').value.trim();
+      const resetCode = document.getElementById('forgot-code').value.trim();
+      const newPassword = document.getElementById('forgot-new-password').value;
+      if (!nip || !resetCode || newPassword.length < 6) {
+        return UI.toast('Lengkapi NIP, kode reset 6 digit, dan password baru (min. 6 karakter).', 'warning');
+      }
+      try {
+        const res = await ApiClient.call('AUTH_FORGOT_CONFIRM', {
+          nip: nip,
+          reset_code: resetCode,
+          new_password: newPassword
+        }, true, 'Memverifikasi kode & menyimpan password baru...');
+        UI.toast(res.message || 'Password baru berhasil disimpan.', 'success');
+        this.switchAuthTab('login');
+        if (document.getElementById('login-nip')) document.getElementById('login-nip').value = nip;
+      } catch (err) {}
+    },
+
+    async submitChangePassword(e) {
+      e.preventDefault();
+      const oldPassword = document.getElementById('chg-old-password').value;
+      const newPassword = document.getElementById('chg-new-password').value;
+      if (newPassword.length < 6) return UI.toast('Password baru minimal 6 karakter.', 'warning');
+      try {
+        const res = await ApiClient.call('AUTH_CHANGE_PASSWORD', { old_password: oldPassword, new_password: newPassword }, true, 'Menyimpan password baru...');
+        UI.toast(res.message || 'Password berhasil diubah.', 'success');
+        const modalEl = document.getElementById('loginModal');
+        if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+          bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+        }
+      } catch (err) {}
+    },
+
+    async logout() {
+      try { await ApiClient.call('AUTH_LOGOUT', {}, false); } catch (e) {}
+      this.clearSession();
+      UI.toast('Anda telah keluar dari sesi internal.', 'info');
+      RouterUI.navigate('dashboard');
+    },
+
+    clearSession() {
+      AppState.token = '';
+      AppState.user = null;
+      sessionStorage.removeItem('ST2_TOKEN');
+      sessionStorage.removeItem('ST2_USER');
+      this.renderTopbar();
+    }
+  };
+
+  const RouterUI = {
+    meta: {
+      dashboard:         ['Dashboard Statistik Publik', 'Ringkasan agregat kinerja tim tanpa data pribadi'],
+      monitoring:        ['Monitoring Kinerja Kegiatan Tim', 'Tahapan pelaksanaan dinamis, sub-kegiatan, petugas & plafon honor'],
+      struktur:          ['Struktur Tim Kerja', 'Susunan tim besar, ketua tim, PJ kegiatan, dan anggota'],
+      links:             ['Link File & Aplikasi', 'Direktori tautan operasional berkategori'],
+      pegawai:           ['Database Pegawai & Hak Akses', 'Rekapitulasi pegawai, foto profil, role & pengaturan password'],
+      mitra:             ['Database Mitra Statistik', 'Rating bintang, wilayah kecamatan/desa, foto profil & riwayat'],
+      laporan:           ['Upload Laporan Kinerja (PDF)', 'SKP Triwulan, Penetapan, Penilaian, Tahunan & Aktivitas'],
+      statistik_laporan: ['Statistik Upload Laporan Pegawai', 'Rekap sudah & belum upload laporan beserta daftar namanya'],
+      album:             ['Album Foto Dokumentasi', 'Arsip dokumentasi terstruktur per Tahun / Bulan / Kegiatan'],
+      idcard:            ['Generator ID Card Petugas (A4)', 'BADAN PUSAT STATISTIK KABUPATEN TAPANULI SELATAN'],
+      smartai:           ['Smart Thinking AI (Zero-Token)', 'Analisis otomatis, peringatan dini, kesimpulan & rekomendasi'],
+      audit:             ['Log Aktivitas (Audit Trail)', 'Riwayat seluruh perubahan data oleh pengguna'],
+      pengaturan_menu:   ['Pengaturan Menu & Maintenance', 'Kontrol status aktif/maintenance setiap modul aplikasi']
+    },
+
+    renderMaintenanceBadges() {
+      document.querySelectorAll('.maint-badge').forEach((el) => el.remove());
+      Object.values(AppState.menuConfig || {}).forEach((cfg) => {
+        if (cfg.is_maintenance) {
+          const link = document.querySelector('.nav-item-link[data-view="' + cfg.menu_key + '"]');
+          if (link) {
+            link.insertAdjacentHTML('beforeend', '<span class="badge bg-warning text-dark ms-auto maint-badge" title="Sedang Maintenance" style="font-size:0.65rem;"><i class="bi bi-wrench"></i></span>');
+          }
+        }
+      });
+    },
+
+    bypassMaintenance() {
+      if (!AppState.maintBypassView) return;
+      this.navigate(AppState.maintBypassView, true);
+    },
+
+    navigate(viewName, forceBypass = false) {
+      const canUseCheatView = AppState.cheatActive && CHEAT_ALLOWED_VIEWS.includes(viewName);
+      if (viewName !== 'dashboard' && !AppState.token && !canUseCheatView) {
+        AppState.pendingView = viewName;
+        UI.toast('Silakan login dengan NIP terlebih dahulu.', 'warning');
+        AuthUI.openLoginModal('login');
+        return;
+      }
+
+      AppState.activeView = viewName;
+      document.querySelectorAll('.app-view').forEach((el) => el.classList.add('d-none'));
+      document.querySelectorAll('.nav-item-link').forEach((a) => a.classList.toggle('active', a.dataset.view === viewName));
+
+      const [title, subtitle] = this.meta[viewName] || ['SMART TAPSEL', ''];
+      const titleEl = document.getElementById('topbar-title');
+      const subEl = document.getElementById('topbar-subtitle');
+      if (titleEl) titleEl.textContent = title + (canUseCheatView ? ' (Mode Lihat Saja)' : '');
+      if (subEl) subEl.textContent = subtitle;
+      const sb = document.getElementById('app-sidebar');
+      if (sb) sb.classList.remove('show');
+
+      const cfg = (AppState.menuConfig || {})[viewName];
+      if (!forceBypass && !canUseCheatView && cfg && cfg.is_maintenance && viewName !== 'dashboard' && viewName !== 'pengaturan_menu') {
+        AppState.maintBypassView = viewName;
+        document.getElementById('maint-title').textContent = title + ' — Sedang Dalam Maintenance';
+        document.getElementById('maint-message').textContent = cfg.pesan_maintenance || 'Menu ini sedang dalam pemeliharaan/pengembangan.';
+        const isSuper = AppState.user && AppState.user.role === 'Super Admin';
+        document.getElementById('btn-maint-bypass').classList.toggle('d-none', !isSuper);
+        document.getElementById('view-maintenance').classList.remove('d-none');
+        return;
+      }
+
+      const targetEl = document.getElementById('view-' + viewName);
+      if (targetEl) {
+        targetEl.classList.remove('d-none');
+        const afterLoad = () => { if (canUseCheatView) setTimeout(applyCheatReadOnlyDom, 120); };
+
+        if (viewName === 'dashboard' && typeof DashboardView !== 'undefined') DashboardView.load();
+        if (viewName === 'monitoring' && typeof MonitoringView !== 'undefined') MonitoringView.loadInit().then(afterLoad);
+        if (viewName === 'links' && typeof LinksView !== 'undefined') LinksView.load().then(afterLoad);
+        if (viewName === 'struktur' && typeof StrukturView !== 'undefined') StrukturView.load().then(afterLoad);
+        if (viewName === 'pegawai' && typeof PegawaiView !== 'undefined') PegawaiView.load().then(afterLoad);
+        if (viewName === 'mitra' && typeof MitraView !== 'undefined') MitraView.load().then(afterLoad);
+        if (viewName === 'audit' && typeof AuditView !== 'undefined') AuditView.load().then(afterLoad);
+        if (viewName === 'laporan' && typeof LaporanView !== 'undefined') LaporanView.load().then(afterLoad);
+        if (viewName === 'statistik_laporan' && typeof StatistikLaporanView !== 'undefined') StatistikLaporanView.load().then(afterLoad);
+        if (viewName === 'album' && typeof AlbumView !== 'undefined') AlbumView.load().then(afterLoad);
+        if (viewName === 'idcard' && typeof IdCardView !== 'undefined') IdCardView.load().then(afterLoad);
+        if (viewName === 'smartai' && typeof SmartAIView !== 'undefined') SmartAIView.load().then(afterLoad);
+        if (viewName === 'pengaturan_menu' && typeof MenuConfigView !== 'undefined') MenuConfigView.load();
+      } else {
+        UI.toast("Tampilan '" + viewName + "' belum terpasang di proyek.", 'warning');
+      }
+    }
+  };
+
+  function bootSmartTapsel() {
+    try { AuthUI.renderTopbar(); } catch (e) { console.error('AuthUI.renderTopbar error:', e); }
+    try { RouterUI.navigate('dashboard'); } catch (e) { console.error('RouterUI.navigate error:', e); }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootSmartTapsel);
+  } else {
+    bootSmartTapsel();
+  }
+</script>

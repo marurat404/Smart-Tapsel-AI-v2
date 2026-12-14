@@ -1,0 +1,145 @@
+const TemplateService = {
+
+  getAllTemplates() {
+    const list = SheetRepository.getAll(Config.SHEETS.TEMPLATE_SUB, true);
+    return list
+      .filter(t => t.status_aktif === true || String(t.status_aktif).toUpperCase() === 'TRUE' || t.status_aktif === '')
+      .sort((a, b) => {
+        if (String(a.tahap) !== String(b.tahap)) return String(a.tahap).localeCompare(String(b.tahap));
+        return (Number(a.urutan) || 0) - (Number(b.urutan) || 0);
+      });
+  },
+
+  autoGenerateForKegiatan(kegiatanObj, tahapList = []) {
+    const validTahapNames = new Set(
+      (tahapList || [])
+        .filter(t => t.tipe_tahap !== 'PETUGAS_MONITORING')
+        .map(t => String(t.nama_tahap).trim())
+    );
+
+    const templates = this.getAllTemplates().filter(t => {
+      const isAuto = t.is_default_auto === true || String(t.is_default_auto).toUpperCase() === 'TRUE';
+      if (!isAuto) return false;
+      if (validTahapNames.size > 0) return validTahapNames.has(String(t.tahap).trim());
+      return String(t.tahap).trim() !== '3. Monitoring Pelaksanaan';
+    });
+
+    if (!templates.length) return [];
+
+    // Cegah duplikat nama sub-kegiatan pada tahap yang sama saat auto-generate
+    const seenKeys = new Set();
+    const now = SheetRepository.nowTimestamp();
+    const rows = [];
+
+    templates.forEach(tpl => {
+      const key = `${String(tpl.tahap).trim().toLowerCase()}|${String(tpl.nama_sub).trim().toLowerCase()}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+
+      rows.push({
+        sub_id: SheetRepository.generateId('SUB'),
+        kegiatan_id: kegiatanObj.kegiatan_id,
+        tahap: tpl.tahap,
+        nama_sub: tpl.nama_sub,
+        pic_id: kegiatanObj.pj_id || '',
+        tgl_mulai: kegiatanObj.tgl_mulai || '',
+        tgl_akhir: kegiatanObj.tgl_akhir || '',
+        target: 1,
+        realisasi: 0,
+        progress_persen: 0,
+        status: Config.computeStatus(1, 0, kegiatanObj.tgl_akhir),
+        link_drive: '',
+        created_at: now,
+        updated_at: now
+      });
+    });
+
+    if (rows.length) SheetRepository.insertBatch(Config.SHEETS.SUB_KEGIATAN, rows);
+    return rows;
+  },
+
+  ensureSubTemplateExists(tahap, namaSub) {
+    const cleanTahap = String(tahap || '').trim();
+    const cleanNama = String(namaSub || '').trim();
+    if (!cleanTahap || !cleanNama) return;
+
+    const all = SheetRepository.getAll(Config.SHEETS.TEMPLATE_SUB, false);
+    const exists = all.some(t =>
+      String(t.tahap).trim().toLowerCase() === cleanTahap.toLowerCase() &&
+      String(t.nama_sub).trim().toLowerCase() === cleanNama.toLowerCase()
+    );
+
+    if (!exists) {
+      const sameStageCount = all.filter(t => String(t.tahap).trim() === cleanTahap).length;
+      SheetRepository.insert(Config.SHEETS.TEMPLATE_SUB, {
+        template_id: SheetRepository.generateId('TPL'),
+        tahap: cleanTahap,
+        nama_sub: cleanNama,
+        is_default_auto: true,
+        urutan: sameStageCount + 1,
+        status_aktif: true
+      });
+    }
+  },
+
+  renameTahapInTemplates(oldNama, newNama) {
+    if (!oldNama || !newNama || oldNama === newNama) return;
+    const all = SheetRepository.getAll(Config.SHEETS.TEMPLATE_SUB, false);
+    all.forEach(t => {
+      if (String(t.tahap).trim() === String(oldNama).trim()) {
+        SheetRepository.updateById(Config.SHEETS.TEMPLATE_SUB, 'template_id', t.template_id, { tahap: newNama });
+      }
+    });
+  },
+
+  saveTemplate(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const { template_id, tahap, nama_sub, is_default_auto, urutan } = payload;
+    if (!tahap || !nama_sub) throw { code: 400, message: 'Tahap dan Nama Sub-Kegiatan wajib diisi.' };
+
+    const cleanTahap = String(tahap).trim();
+    const cleanNama = String(nama_sub).trim();
+
+    return SheetRepository.withScriptLock(() => {
+      const all = SheetRepository.getAll(Config.SHEETS.TEMPLATE_SUB, false);
+      const dup = all.find(t =>
+        String(t.tahap).trim().toLowerCase() === cleanTahap.toLowerCase() &&
+        String(t.nama_sub).trim().toLowerCase() === cleanNama.toLowerCase() &&
+        String(t.template_id) !== String(template_id || '')
+      );
+      if (dup) {
+        throw { code: 409, message: `Sub-kegiatan '${cleanNama}' sudah ada pada tahap '${cleanTahap}'.` };
+      }
+
+      const rowData = {
+        tahap: cleanTahap,
+        nama_sub: cleanNama,
+        is_default_auto: Boolean(is_default_auto),
+        urutan: Number(urutan) || 1,
+        status_aktif: true
+      };
+
+      if (template_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.TEMPLATE_SUB, 'template_id', template_id, rowData);
+        AuditService.record({ user: sessionUser, modul: 'TEMPLATE_SUB', aksi: 'UPDATE', targetId: template_id, before: res.before, after: res.after });
+        return res.after;
+      } else {
+        const created = Object.assign({ template_id: SheetRepository.generateId('TPL') }, rowData);
+        SheetRepository.insert(Config.SHEETS.TEMPLATE_SUB, created);
+        AuditService.record({ user: sessionUser, modul: 'TEMPLATE_SUB', aksi: 'CREATE', targetId: created.template_id, after: created });
+        return created;
+      }
+    });
+  },
+
+  deleteTemplate(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    if (!payload.template_id) throw { code: 400, message: 'template_id wajib diisi.' };
+
+    return SheetRepository.withScriptLock(() => {
+      const deleted = SheetRepository.deleteById(Config.SHEETS.TEMPLATE_SUB, 'template_id', payload.template_id);
+      AuditService.record({ user: sessionUser, modul: 'TEMPLATE_SUB', aksi: 'DELETE', targetId: payload.template_id, before: deleted });
+      return { deleted: true, template_id: payload.template_id };
+    });
+  }
+};

@@ -1,0 +1,113 @@
+function apiDispatch(action, payload, sessionToken) {
+  const startTime = Date.now();
+  payload = payload || {};
+
+  try {
+    let data = null;
+
+    // 1. ENDPOINT PUBLIK (GUEST)
+    if (action === 'PUBLIC_GET_DASHBOARD') {
+      data = PublicController.getDashboardStats();
+      data.menuConfig = getMenuConfigSafe_();
+      return buildResponse_(true, 200, 'OK', data, startTime);
+    }
+    if (action === 'AUTH_LOGIN') {
+      data = AuthMiddleware.loginWithNip(payload.nip, payload.password);
+      data.menuConfig = getMenuConfigSafe_();
+      return buildResponse_(true, 200, 'Login berhasil.', data, startTime);
+    }
+    if (action === 'AUTH_FORGOT_REQUEST') {
+      data = AuthMiddleware.requestForgotPasswordCode(payload.nip);
+      return buildResponse_(true, 200, data.message || 'Kode reset dikirim ke email.', data, startTime);
+    }
+    if (action === 'AUTH_FORGOT_CONFIRM') {
+      data = AuthMiddleware.confirmForgotPassword(payload);
+      return buildResponse_(true, 200, data.message || 'Password baru berhasil disimpan.', data, startTime);
+    }
+    if (action === 'AUTH_LOGOUT') {
+      data = AuthMiddleware.logout(sessionToken);
+      return buildResponse_(true, 200, 'Logout berhasil.', data, startTime);
+    }
+
+    // 2. ENDPOINT PRIVAT (WAJIB LOGIN NIP)
+    const sessionUser = AuthMiddleware.requireAuth(sessionToken);
+
+    if (action === 'AUTH_CHANGE_PASSWORD') {
+      data = AuthMiddleware.changePassword(sessionUser, payload);
+      return buildResponse_(true, 200, data.message || 'Password berhasil diubah.', data, startTime);
+    }
+
+    // 3. MAINTENANCE GUARD SERVER-SIDE (Kecuali Pengaturan Menu & Super Admin)
+    const menuKey = resolveMenuKeyForAction_(action);
+    if (menuKey && sessionUser.role !== Config.ROLES.SUPER_ADMIN) {
+      const cfgMap = getMenuConfigSafe_();
+      const item = cfgMap[menuKey];
+      if (item && item.is_maintenance) {
+        throw {
+          code: 503,
+          message: item.pesan_maintenance || 'Menu ini sedang dalam pemeliharaan (Maintenance).'
+        };
+      }
+    }
+
+    if (action.startsWith('MON_')) {
+      data = MonitoringController.handle(action, sessionUser, payload);
+    } else if (action.startsWith('MASTER_')) {
+      data = MasterController.handle(action, sessionUser, payload);
+    } else if (action.startsWith('DOC_') || action.startsWith('IDCARD_')) {
+      data = DocumentController.handle(action, sessionUser, payload);
+    } else if (action.startsWith('AI_')) {
+      data = SmartAIEngine.handle(action, sessionUser, payload);
+    } else {
+      throw { code: 404, message: `Endpoint '${action}' tidak dikenali.` };
+    }
+
+    return buildResponse_(true, 200, 'Berhasil', data, startTime);
+  } catch (err) {
+    const code = (err && err.code) ? err.code : 500;
+    const message = (err && err.message) ? err.message : String(err);
+    Logger.log(`[API_ERROR] ${action} (${code}): ${message}`);
+    return buildResponse_(false, code, message, (err && err.details) ? err.details : null, startTime);
+  }
+}
+
+function getMenuConfigSafe_() {
+  const map = {};
+  try {
+    const rows = SheetRepository.getAll(Config.SHEETS.CONFIG_MENU, true);
+    rows.forEach(r => {
+      map[String(r.menu_key)] = {
+        menu_key: String(r.menu_key),
+        nama_menu: String(r.nama_menu || r.menu_key),
+        is_maintenance: r.is_maintenance === true || String(r.is_maintenance).toUpperCase() === 'TRUE',
+        pesan_maintenance: String(r.pesan_maintenance || 'Menu ini sedang dalam pemeliharaan (Maintenance).')
+      };
+    });
+  } catch (e) {}
+  return map;
+}
+
+function resolveMenuKeyForAction_(action) {
+  if (action.startsWith('MON_')) return 'monitoring';
+  if (action.startsWith('MASTER_LINKS_') || action.startsWith('MASTER_KAT_')) return 'links';
+  if (action.startsWith('MASTER_STRUKTUR_') || action.startsWith('MASTER_TIM_')) return 'struktur';
+  if (action.startsWith('MASTER_PEGAWAI_')) return 'pegawai';
+  if (action.startsWith('MASTER_MITRA_') || action.startsWith('MASTER_WILAYAH_')) return 'mitra';
+  if (action.startsWith('MASTER_AUDIT_')) return 'audit';
+  if (action.includes('LAPORAN')) return 'laporan';
+  if (action.includes('ALBUM')) return 'album';
+  if (action.startsWith('IDCARD_')) return 'idcard';
+  if (action.startsWith('AI_')) return 'smartai';
+  return null;
+}
+
+function buildResponse_(success, code, message, data, startTime) {
+  const raw = {
+    success: success,
+    code: code,
+    message: message,
+    data: data,
+    meta: { timestamp: new Date().toISOString(), executionMs: Date.now() - startTime }
+  };
+  return JSON.parse(JSON.stringify(raw));
+}

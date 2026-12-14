@@ -1,0 +1,138 @@
+<section id="view-smartai" class="app-view d-none">
+  <!-- Panel Pertanyaan & Pintasan 1-Klik Pimpinan -->
+  <div class="card-clean p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div>
+        <h6 class="fw-bold mb-0"><i class="bi bi-cpu-fill text-primary me-1"></i> Smart Thinking AI (Internal — Zero Token)</h6>
+        <small class="text-muted">Analisis langsung data operasional, peringatan dini, kesimpulan & saran tanpa biaya API.</small>
+      </div>
+      <button id="btn-ai-pdf" class="btn btn-outline-danger btn-sm d-none" onclick="SmartAIView.exportPdf()">
+        <i class="bi bi-file-earmark-pdf me-1"></i> Export PDF Analisis
+      </button>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      <button class="btn btn-sm btn-outline-primary" onclick="SmartAIView.askPreset('BRIEFING', 'Executive Briefing Hari Ini')"><i class="bi bi-lightning-charge me-1"></i> Executive Briefing</button>
+      <button class="btn btn-sm btn-outline-danger" onclick="SmartAIView.askPreset('RISIKO', 'Audit Keterlambatan & Risiko')"><i class="bi bi-exclamation-triangle me-1"></i> Audit Keterlambatan</button>
+      <button class="btn btn-sm btn-outline-warning text-dark" onclick="SmartAIView.askPreset('HONOR', 'Cek Plafon Honor Mitra')"><i class="bi bi-cash-coin me-1"></i> Cek Plafon Honor</button>
+      <button class="btn btn-sm btn-outline-success" onclick="SmartAIView.askPreset('RANKING_TIM', 'Ranking Kinerja 6 Tim')"><i class="bi bi-trophy me-1"></i> Ranking 6 Tim</button>
+      <button class="btn btn-sm btn-outline-secondary" onclick="SmartAIView.askPreset('SDM', 'Analisis SDM Pegawai & Mitra')"><i class="bi bi-people me-1"></i> Rekap SDM</button>
+    </div>
+
+    <form class="input-group" onsubmit="SmartAIView.askCustom(event)">
+      <input type="text" id="ai-query-input" class="form-control form-control-sm" placeholder="Tanyakan apa saja: mis. 'Bagaimana kesimpulan & saran Survei KSA?', 'Siapa mitra yang honornya hampir penuh?', 'Rekap laporan SKP'...">
+      <button class="btn btn-primary btn-sm px-3 fw-semibold" type="submit">
+        <i class="bi bi-send-fill me-1"></i> Analisis
+      </button>
+    </form>
+  </div>
+
+  <!-- Hasil Analisis AI -->
+  <div id="ai-result-area"></div>
+</section>
+
+<script>
+  const SmartAIView = {
+    lastResult: null,
+
+    load() {
+      if (!this.lastResult) {
+        this.askPreset('BRIEFING', 'Executive Briefing Hari Ini');
+      }
+    },
+
+    async askPreset(preset, label) {
+      document.getElementById('ai-query-input').value = label;
+      try {
+        const res = await ApiClient.call('AI_QUERY', { preset, query: label }, true, 'Smart AI sedang menganalisis 14 sheet...');
+        this.lastResult = res;
+        this.renderResult(res);
+      } catch (e) {}
+    },
+
+    async askCustom(e) {
+      e.preventDefault();
+      const q = document.getElementById('ai-query-input').value.trim();
+      if (!q) return UI.toast('Ketik pertanyaan Anda terlebih dahulu.', 'warning');
+      try {
+        const res = await ApiClient.call('AI_QUERY', { query: q }, true, 'Smart AI sedang menganalisis data...');
+        this.lastResult = res;
+        this.renderResult(res);
+      } catch (err) {}
+    },
+
+    renderResult(res) {
+      document.getElementById('btn-ai-pdf').classList.remove('d-none');
+      const wrap = document.getElementById('ai-result-area');
+
+      const metricsHtml = (res.metrics || []).map(m => `
+        <div class="col-6 col-md-3">
+          <div class="p-3 rounded-3 border bg-${UI.esc(m.tone || 'light')}-subtle">
+            <div class="small text-muted">${UI.esc(m.label)}</div>
+            <div class="fs-5 fw-bold text-${UI.esc(m.tone || 'dark')}">${UI.esc(m.value)}</div>
+          </div>
+        </div>`).join('');
+
+      const tableHtml = res.table ? `
+        <div class="table-responsive mt-3">
+          <table class="table table-sm table-hover table-compact mb-0">
+            <thead><tr>${res.table.headers.map(h => `<th>${UI.esc(h)}</th>`).join('')}</tr></thead>
+            <tbody>
+              ${res.table.rows.map(r => `<tr>${r.map(c => `<td>${UI.esc(c)}</td>`).join('')}</tr>`).join('')}
+            </tbody>
+          </table>
+        </div>` : '';
+
+      const recsHtml = (res.recommendations || []).map(r => `
+        <li class="list-group-item px-0 small"><i class="bi bi-check2-circle text-success me-2"></i>${UI.esc(r)}</li>
+      `).join('');
+
+      wrap.innerHTML = `
+        <div class="card-clean p-4">
+          <h6 class="fw-bold text-primary mb-2">${UI.esc(res.title)}</h6>
+          <p class="mb-3">${UI.esc(res.summary)}</p>
+          <div class="row g-2 mb-2">${metricsHtml}</div>
+          ${tableHtml}
+          <div class="mt-4 pt-3 border-top">
+            <div class="small fw-bold text-uppercase text-secondary mb-2"><i class="bi bi-lightbulb-fill text-warning me-1"></i> Kesimpulan & Saran Tindak Lanjut</div>
+            <ul class="list-group list-group-flush">${recsHtml}</ul>
+          </div>
+        </div>`;
+    },
+
+    exportPdf() {
+      if (!this.lastResult) return;
+      const r = this.lastResult;
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'portrait' });
+
+      doc.setFontSize(12);
+      doc.text(r.title || 'Analisis Smart Thinking AI', 14, 15);
+      doc.setFontSize(9);
+      const sumLines = doc.splitTextToSize(r.summary || '', 180);
+      doc.text(sumLines, 14, 22);
+
+      let nextY = 24 + sumLines.length * 4.5;
+      if (r.table && r.table.rows && r.table.rows.length) {
+        doc.autoTable({
+          startY: nextY,
+          head: [r.table.headers],
+          body: r.table.rows,
+          styles: { fontSize: 8 },
+          headStyles: { fillColor: [15, 41, 66] }
+        });
+        nextY = (doc.lastAutoTable ? doc.lastAutoTable.finalY : nextY) + 8;
+      }
+
+      doc.setFontSize(10);
+      doc.text('Saran Tindak Lanjut:', 14, nextY);
+      doc.setFontSize(8.5);
+      (r.recommendations || []).forEach((rec, i) => {
+        const lines = doc.splitTextToSize(`${i + 1}. ${rec}`, 180);
+        doc.text(lines, 14, nextY + 6 + i * 7);
+      });
+
+      doc.save(`SmartAI_${Date.now()}.pdf`);
+    }
+  };
+</script>

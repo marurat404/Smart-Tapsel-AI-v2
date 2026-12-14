@@ -1,0 +1,129 @@
+/**
+ * ============================================================================
+ * SMART TAPSEL — UPGRADE V2.1 (SAFE MIGRATION + OTORISASI DRIVEAPP)
+ * ============================================================================
+ * Jalankan fungsi ini SEKALI dari editor Apps Script -> beri izin Google Drive.
+ */
+function upgradeSmartTapselV21() {
+  const props = PropertiesService.getScriptProperties();
+  const ssId = props.getProperty('SPREADSHEET_ID');
+  if (!ssId) throw new Error('SPREADSHEET_ID belum ditemukan di Properti Skrip.');
+
+  // 1. Paksa otorisasi DriveApp & cek/perbaiki 3 Folder Root
+  const rootDrive = DriveApp.getRootFolder();
+  const storageFolder = getOrCreateFolder_(rootDrive, 'SMART_TAPSEL_STORAGE_2026');
+
+  const folderChecks = [
+    { key: 'DRIVE_ROOT_LAPORAN_ID', fallbackName: '01_UPLOAD_LAPORAN_PDF' },
+    { key: 'DRIVE_ROOT_ALBUM_ID',   fallbackName: '02_ALBUM_DOKUMENTASI' },
+    { key: 'DRIVE_ROOT_FOTO_ID',    fallbackName: '03_FOTO_PROFIL_PETUGAS' }
+  ];
+
+  folderChecks.forEach(item => {
+    let id = String(props.getProperty(item.key) || '').trim();
+    let valid = false;
+
+    // Coba ID asli
+    if (id) {
+      try { DriveApp.getFolderById(id).getName(); valid = true; } catch (e) {}
+    }
+    // Jika gagal, coba tambah awalan '1' (kasus ID terpotong seperti mOdhUm...)
+    if (!valid && id && !id.startsWith('1')) {
+      try {
+        DriveApp.getFolderById('1' + id).getName();
+        id = '1' + id;
+        props.setProperty(item.key, id);
+        valid = true;
+        Logger.log(`[FIXED] ${item.key} diperbaiki menjadi: ${id}`);
+      } catch (e) {}
+    }
+    // Jika tetap tidak valid/kosong, buat folder otomatis di Drive Kantor
+    if (!valid) {
+      const created = getOrCreateFolder_(storageFolder, item.fallbackName);
+      id = created.getId();
+      props.setProperty(item.key, id);
+      Logger.log(`[CREATED] ${item.key} dibuat otomatis: ${item.fallbackName} (${id})`);
+    } else {
+      Logger.log(`[OK] ${item.key} valid (${id})`);
+    }
+  });
+
+  // 2. Tambah 3 Sheet Baru ke Spreadsheet Eksisting (Tanpa Menghapus Data Lama)
+  const ss = SpreadsheetApp.openById(ssId);
+  const now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+
+  // A. Sheet Master_Wilayah (Kecamatan & Desa)
+  if (!ss.getSheetByName('Master_Wilayah')) {
+    const sh = createStyledSheet_(ss, 'Master_Wilayah', [
+      'wilayah_id', 'kode_kec', 'nama_kecamatan', 'kode_desa', 'nama_desa', 'status_aktif'
+    ]);
+    sh.getRange(2, 1, 15, 6).setValues([
+      ['WIL-001', '1203010', 'Batang Angkola', '1203010001', 'Pintu Padang Raya I', true],
+      ['WIL-002', '1203011', 'Sayur Matinggi', '1203011001', 'Sayur Matinggi', true],
+      ['WIL-003', '1203012', 'Tano Tombangan Angkola', '1203012001', 'Panabari Hutatonga', true],
+      ['WIL-004', '1203020', 'Angkola Timur', '1203020001', 'Pargarutan Tonga', true],
+      ['WIL-005', '1203021', 'Angkola Selatan', '1203021001', 'Napa', true],
+      ['WIL-006', '1203030', 'Angkola Barat', '1203030001', 'Sitinjak', true],
+      ['WIL-007', '1203031', 'Angkola Sangkunur', '1203031001', 'Rianiate', true],
+      ['WIL-008', '1203040', 'Batang Toru', '1203040001', 'Wek I Batang Toru', true],
+      ['WIL-009', '1203041', 'Marancar', '1203041001', 'Pasar Sempurna', true],
+      ['WIL-010', '1203042', 'Muara Batang Toru', '1203042001', 'Hutaraja', true],
+      ['WIL-011', '1203050', 'Sipirok', '1203050001', 'Pasar Sipirok', true],
+      ['WIL-012', '1203060', 'Arse', '1203060001', 'Arse Nauli', true],
+      ['WIL-013', '1203070', 'Saipar Dolok Hole', '1203070001', 'Sipagimbar', true],
+      ['WIL-014', '1203071', 'Aek Bilah', '1203071001', 'Biru', true],
+      ['WIL-015', '1203080', 'Angkola Muara Tais', '1203080001', 'Bintuju', true]
+    ]);
+    sh.getRange(2, 2, 100, 1).setNumberFormat('@');
+    sh.getRange(2, 4, 100, 1).setNumberFormat('@');
+    Logger.log('[ADDED] Sheet Master_Wilayah + 15 Kecamatan Tapanuli Selatan.');
+  }
+
+  // B. Sheet Master_Tahap (Tahap Dinamis per Kegiatan)
+  if (!ss.getSheetByName('Master_Tahap')) {
+    createStyledSheet_(ss, 'Master_Tahap', [
+      'tahap_id', 'kegiatan_id', 'urutan', 'nama_tahap', 'tipe_tahap', 'status_aktif'
+    ]);
+    Logger.log('[ADDED] Sheet Master_Tahap.');
+  }
+
+  // C. Sheet Config_Menu (Pengaturan Maintenance Menu oleh Admin)
+  if (!ss.getSheetByName('Config_Menu')) {
+    const sh = createStyledSheet_(ss, 'Config_Menu', [
+      'menu_key', 'nama_menu', 'is_maintenance', 'pesan_maintenance', 'updated_by', 'updated_at'
+    ]);
+    const defaultMsg = 'Menu ini sedang dalam tahap pengembangan/pemeliharaan (Maintenance). Silakan coba kembali beberapa saat lagi.';
+    sh.getRange(2, 1, 10, 6).setValues([
+      ['monitoring', 'Monitoring Kinerja', false, defaultMsg, 'SYSTEM', now],
+      ['struktur',   'Struktur Tim',       false, defaultMsg, 'SYSTEM', now],
+      ['links',      'Link Aplikasi',      false, defaultMsg, 'SYSTEM', now],
+      ['pegawai',    'Database Pegawai',   false, defaultMsg, 'SYSTEM', now],
+      ['mitra',      'Database Mitra',     false, defaultMsg, 'SYSTEM', now],
+      ['laporan',    'Upload Laporan',     false, defaultMsg, 'SYSTEM', now],
+      ['album',      'Album Dokumentasi',  false, defaultMsg, 'SYSTEM', now],
+      ['idcard',     'ID Card Petugas',    false, defaultMsg, 'SYSTEM', now],
+      ['smartai',    'Smart Thinking AI',  false, defaultMsg, 'SYSTEM', now],
+      ['audit',      'Log Aktivitas',      false, defaultMsg, 'SYSTEM', now]
+    ]);
+    Logger.log('[ADDED] Sheet Config_Menu.');
+  }
+
+  Logger.log('====================================================');
+  Logger.log('UPGRADE V2.1 & OTORISASI DRIVEAPP SELESAI!');
+  Logger.log('Langkah berikutnya: Deploy New Version Web App.');
+  Logger.log('====================================================');
+}
+
+function getOrCreateFolder_(parent, name) {
+  const it = parent.getFoldersByName(name);
+  return it.hasNext() ? it.next() : parent.createFolder(name);
+}
+
+function createStyledSheet_(ss, name, headers) {
+  const sh = ss.insertSheet(name);
+  sh.getRange(1, 1, 1, headers.length)
+    .setValues([headers]).setFontWeight('bold').setBackground('#0f2942').setFontColor('#ffffff');
+  sh.setFrozenRows(1);
+  sh.autoResizeColumns(1, headers.length);
+  return sh;
+}

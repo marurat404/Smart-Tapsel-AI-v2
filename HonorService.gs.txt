@@ -1,0 +1,82 @@
+const HonorService = {
+
+  getHonorConfig(tahun, bulan) {
+    const configs = SheetRepository.getAll(Config.SHEETS.CONFIG_HONOR, true);
+    const found = configs.find(c => Number(c.tahun) === Number(tahun) && Number(c.bulan) === Number(bulan));
+    if (found) {
+      return {
+        config_id: found.config_id,
+        tahun: Number(found.tahun),
+        bulan: Number(found.bulan),
+        honor_maksimal: Number(found.honor_maksimal) || Config.DEFAULT_HONOR_MAX
+      };
+    }
+    return {
+      config_id: null,
+      tahun: Number(tahun),
+      bulan: Number(bulan),
+      honor_maksimal: Config.DEFAULT_HONOR_MAX
+    };
+  },
+
+  getMitraHonorMapByPeriode(tahun, bulan) {
+    const allPetugas = SheetRepository.getAll(Config.SHEETS.PETUGAS_MONITORING, false);
+    const allKegiatan = SheetRepository.getAll(Config.SHEETS.KEGIATAN, true);
+    const kegMap = {};
+    allKegiatan.forEach(k => { kegMap[k.kegiatan_id] = k.nama_kegiatan; });
+
+    const map = {};
+    allPetugas.forEach(p => {
+      if (
+        p.tipe_petugas === 'Mitra' &&
+        Number(p.periode_tahun) === Number(tahun) &&
+        Number(p.periode_bulan) === Number(bulan)
+      ) {
+        const id = String(p.ref_petugas_id);
+        if (!map[id]) map[id] = { total: 0, rincian: [] };
+        const nom = Number(p.honor_kegiatan) || 0;
+        map[id].total += nom;
+        map[id].rincian.push({
+          assign_id: p.assign_id,
+          kegiatan_id: p.kegiatan_id,
+          nama_kegiatan: kegMap[p.kegiatan_id] || p.kegiatan_id,
+          honor: nom
+        });
+      }
+    });
+    return map;
+  },
+
+  validateMitraHonor({ idMitra, periodeTahun, periodeBulan, honorBaru, excludeAssignId = null }) {
+    const cfg = this.getHonorConfig(periodeTahun, periodeBulan);
+    const honorMax = cfg.honor_maksimal;
+    const honorMap = this.getMitraHonorMapByPeriode(periodeTahun, periodeBulan);
+
+    const existing = honorMap[String(idMitra)] || { total: 0, rincian: [] };
+    const filtered = excludeAssignId
+      ? existing.rincian.filter(r => String(r.assign_id) !== String(excludeAssignId))
+      : existing.rincian;
+
+    const existingTotal = filtered.reduce((s, r) => s + (Number(r.honor) || 0), 0);
+    const nomBaru = Number(honorBaru) || 0;
+    const projectedTotal = existingTotal + nomBaru;
+
+    if (projectedTotal > honorMax) {
+      const lebih = projectedTotal - honorMax;
+      const sisa = Math.max(0, honorMax - existingTotal);
+      throw {
+        code: 422,
+        message: `PERINGATAN PLAFON HONOR! Total honor mitra pada periode ${periodeBulan}/${periodeTahun} menjadi Rp ${projectedTotal.toLocaleString('id-ID')} (Maksimal: Rp ${honorMax.toLocaleString('id-ID')}, Kelebihan: Rp ${lebih.toLocaleString('id-ID')}, Sisa Kuota: Rp ${sisa.toLocaleString('id-ID')}).`,
+        details: { existingTotal, honorBaru: nomBaru, projectedTotal, honorMax, sisaKuota: sisa, rincian: filtered }
+      };
+    }
+
+    return {
+      valid: true,
+      existingTotal,
+      projectedTotal,
+      honorMax,
+      sisaSetelahSimpan: honorMax - projectedTotal
+    };
+  }
+};

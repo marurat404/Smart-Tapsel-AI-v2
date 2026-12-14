@@ -1,0 +1,824 @@
+const MasterController = {
+
+  handle(action, sessionUser, payload) {
+    switch (action) {
+      case 'MASTER_LINKS_LIST':      return this.listLinks(sessionUser);
+      case 'MASTER_LINKS_SAVE':      return this.saveLink(sessionUser, payload);
+      case 'MASTER_LINKS_DELETE':    return this.deleteLink(sessionUser, payload);
+      case 'MASTER_LINKS_IMPORT':    return this.importLinks(sessionUser, payload);
+      case 'MASTER_KAT_SAVE':        return this.saveKategori(sessionUser, payload);
+      case 'MASTER_KAT_DELETE':      return this.deleteKategori(sessionUser, payload);
+
+      case 'MASTER_STRUKTUR_LIST':   return this.listStruktur(sessionUser);
+      case 'MASTER_TIM_SAVE':        return this.saveTim(sessionUser, payload);
+      case 'MASTER_TIM_DELETE':      return this.deleteTim(sessionUser, payload);
+      case 'MASTER_STRUKTUR_SAVE':   return this.saveStruktur(sessionUser, payload);
+      case 'MASTER_STRUKTUR_DELETE': return this.deleteStruktur(sessionUser, payload);
+
+      case 'MASTER_PEGAWAI_LIST':    return this.listPegawai(sessionUser);
+      case 'MASTER_PEGAWAI_SAVE':    return this.savePegawai(sessionUser, payload);
+      case 'MASTER_PEGAWAI_DELETE':  return this.deletePegawai(sessionUser, payload);
+      case 'MASTER_PEGAWAI_IMPORT':  return this.importPegawai(sessionUser, payload);
+
+      case 'MASTER_MITRA_LIST':      return this.listMitra(sessionUser);
+      case 'MASTER_MITRA_SAVE':      return this.saveMitra(sessionUser, payload);
+      case 'MASTER_MITRA_DELETE':    return this.deleteMitra(sessionUser, payload);
+      case 'MASTER_MITRA_IMPORT':    return this.importMitra(sessionUser, payload);
+
+      case 'MASTER_WILAYAH_LIST':    return this.listWilayah(sessionUser);
+      case 'MASTER_WILAYAH_SAVE':    return this.saveWilayah(sessionUser, payload);
+      case 'MASTER_WILAYAH_DELETE':  return this.deleteWilayah(sessionUser, payload);
+      case 'MASTER_WILAYAH_IMPORT':  return this.importWilayah(sessionUser, payload);
+
+      case 'MASTER_MENU_LIST':       return this.listMenuConfig(sessionUser);
+      case 'MASTER_MENU_SAVE':       return this.saveMenuConfig(sessionUser, payload);
+
+      case 'MASTER_AUDIT_LIST':      return this.listAudit(sessionUser, payload);
+
+      default:
+        throw { code: 404, message: `Action Master '${action}' tidak dikenali.` };
+    }
+  },
+
+  ensureTextColumns_(sheetName, colNames) {
+    const sheet = SheetRepository.getSheet_(sheetName);
+    const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(h => String(h).trim());
+    const maxRows = Math.max(2, sheet.getMaxRows() - 1);
+    colNames.forEach(c => {
+      const idx = headers.indexOf(c);
+      if (idx !== -1) sheet.getRange(2, idx + 1, maxRows, 1).setNumberFormat('@');
+    });
+  },
+
+  isAdmin_(user) {
+    return [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN].includes(user.role);
+  },
+
+  sortByNama_(arr, field = 'nama') {
+    return (arr || []).slice().sort((a, b) =>
+      String(a[field] || '').localeCompare(String(b[field] || ''), 'id', { sensitivity: 'base' })
+    );
+  },
+
+  /* ==================== 1. LINK APLIKASI & KATEGORI ==================== */
+
+  listLinks(sessionUser) {
+    const kategori = SheetRepository.getAll(Config.SHEETS.KATEGORI_LINKS, true)
+      .filter(k => k.status_aktif === true || String(k.status_aktif).toUpperCase() === 'TRUE' || k.status_aktif === '')
+      .sort((a, b) => (Number(a.urutan) || 0) - (Number(b.urutan) || 0));
+
+    const links = SheetRepository.getAll(Config.SHEETS.APP_LINKS, false)
+      .filter(l => l.status_aktif === true || String(l.status_aktif).toUpperCase() === 'TRUE' || l.status_aktif === '');
+
+    return { isAdmin: this.isAdmin_(sessionUser), kategori, links };
+  },
+
+  saveLink(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    if (!payload.kategori || !payload.judul_tautan || !payload.url) {
+      throw { code: 400, message: 'Kategori, Judul Tautan, dan URL wajib diisi.' };
+    }
+
+    const rowData = {
+      kategori: String(payload.kategori).trim(),
+      judul_tautan: String(payload.judul_tautan).trim(),
+      url: String(payload.url).trim(),
+      jenis: payload.jenis || 'Website',
+      keterangan: String(payload.keterangan || '').trim(),
+      is_public: Boolean(payload.is_public),
+      status_aktif: true
+    };
+
+    return SheetRepository.withScriptLock(() => {
+      if (payload.link_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.APP_LINKS, 'link_id', payload.link_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'APP_LINKS', aksi: 'UPDATE', targetId: payload.link_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengupdate tautan '${rowData.judul_tautan}'.`
+        });
+        return res.after;
+      } else {
+        const created = Object.assign({ link_id: SheetRepository.generateId('LNK') }, rowData);
+        SheetRepository.insert(Config.SHEETS.APP_LINKS, created);
+        AuditService.record({
+          user: sessionUser, modul: 'APP_LINKS', aksi: 'CREATE', targetId: created.link_id, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambahkan tautan '${created.judul_tautan}' (${created.kategori}).`
+        });
+        return created;
+      }
+    });
+  },
+
+  deleteLink(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    return SheetRepository.withScriptLock(() => {
+      const del = SheetRepository.deleteById(Config.SHEETS.APP_LINKS, 'link_id', payload.link_id);
+      AuditService.record({
+        user: sessionUser, modul: 'APP_LINKS', aksi: 'DELETE', targetId: payload.link_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus tautan '${del.judul_tautan || payload.link_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  importLinks(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (!rows.length) throw { code: 400, message: 'Tidak ada data link untuk diimpor.' };
+
+    return SheetRepository.withScriptLock(() => {
+      const existingKat = SheetRepository.getAll(Config.SHEETS.KATEGORI_LINKS, false);
+      const katSet = new Set(existingKat.map(k => String(k.nama_kategori).trim().toLowerCase()));
+      let nextKatOrder = existingKat.length + 1;
+
+      const existingLinks = SheetRepository.getAll(Config.SHEETS.APP_LINKS, false);
+      const linkSet = new Set(existingLinks.map(l => `${String(l.judul_tautan).trim().toLowerCase()}|${String(l.url).trim().toLowerCase()}`));
+
+      const newKats = [];
+      const toInsert = [];
+      let skipped = 0;
+
+      rows.forEach(r => {
+        const kat = String(r.KATEGORI || r['Kategori'] || r.kategori || 'Aplikasi Umum').trim();
+        const judul = String(r.JUDUL_TAUTAN || r['Judul Tautan'] || r.judul_tautan || '').trim();
+        const url = String(r.URL || r['URL / Link'] || r.url || '').trim();
+        const jenis = String(r.JENIS || r['Jenis'] || r.jenis || 'Website').trim();
+        const ket = String(r.KETERANGAN || r['Keterangan'] || r.keterangan || '').trim();
+
+        const key = `${judul.toLowerCase()}|${url.toLowerCase()}`;
+        if (!judul || !url || linkSet.has(key)) { skipped++; return; }
+        linkSet.add(key);
+
+        if (kat && !katSet.has(kat.toLowerCase())) {
+          katSet.add(kat.toLowerCase());
+          newKats.push({ kategori_id: SheetRepository.generateId('KAT'), nama_kategori: kat, urutan: nextKatOrder++, status_aktif: true });
+        }
+
+        toInsert.push({
+          link_id: SheetRepository.generateId('LNK'),
+          kategori: kat, judul_tautan: judul, url: url, jenis: jenis, keterangan: ket,
+          is_public: false, status_aktif: true
+        });
+      });
+
+      if (newKats.length) SheetRepository.insertBatch(Config.SHEETS.KATEGORI_LINKS, newKats);
+      if (toInsert.length) SheetRepository.insertBatch(Config.SHEETS.APP_LINKS, toInsert);
+      AuditService.record({
+        user: sessionUser, modul: 'APP_LINKS', aksi: 'IMPORT_EXCEL', targetId: 'BATCH',
+        after: { inserted: toInsert.length, newCategories: newKats.length, skipped },
+        keterangan: `${sessionUser.nama_lengkap} mengimpor ${toInsert.length} link dari Excel (${skipped} dilewati).`
+      });
+      return { inserted: toInsert.length, newCategories: newKats.length, skipped };
+    });
+  },
+
+  saveKategori(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const nama = String(payload.nama_kategori || '').trim();
+    if (!nama) throw { code: 400, message: 'Nama kategori wajib diisi.' };
+
+    return SheetRepository.withScriptLock(() => {
+      const existing = SheetRepository.getAll(Config.SHEETS.KATEGORI_LINKS, false);
+      if (existing.some(k => String(k.nama_kategori).toLowerCase() === nama.toLowerCase())) {
+        throw { code: 409, message: `Kategori '${nama}' sudah ada.` };
+      }
+      const created = { kategori_id: SheetRepository.generateId('KAT'), nama_kategori: nama, urutan: existing.length + 1, status_aktif: true };
+      SheetRepository.insert(Config.SHEETS.KATEGORI_LINKS, created);
+      AuditService.record({
+        user: sessionUser, modul: 'KATEGORI_LINKS', aksi: 'CREATE', targetId: created.kategori_id, after: created,
+        keterangan: `${sessionUser.nama_lengkap} menambah kategori link '${nama}'.`
+      });
+      return created;
+    });
+  },
+
+  deleteKategori(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    return SheetRepository.withScriptLock(() => {
+      const del = SheetRepository.deleteById(Config.SHEETS.KATEGORI_LINKS, 'kategori_id', payload.kategori_id);
+      AuditService.record({
+        user: sessionUser, modul: 'KATEGORI_LINKS', aksi: 'DELETE', targetId: payload.kategori_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus kategori link '${del.nama_kategori || payload.kategori_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  /* ==================== 2. STRUKTUR TIM & TIM BESAR ==================== */
+
+  listStruktur(sessionUser) {
+    const timList = SheetRepository.getAll(Config.SHEETS.TIM, true);
+    const strukturList = SheetRepository.getAll(Config.SHEETS.STRUKTUR_TIM, false);
+    const pegawaiList = SheetRepository.getAll(Config.SHEETS.PEGAWAI, true);
+
+    const pegMap = {};
+    pegawaiList.forEach(p => { pegMap[p.pegawai_id] = p; });
+
+    const timEnriched = timList.map(t => {
+      const ketua = pegMap[t.ketua_tim_id] || {};
+      const items = strukturList
+        .filter(s => String(s.tim_id) === String(t.tim_id))
+        .map(s => {
+          let anggotaIds = [];
+          try { anggotaIds = JSON.parse(s.anggota_ids_json || '[]'); } catch (e) {}
+          const anggotaList = this.sortByNama_(
+            anggotaIds.map(id => ({
+              pegawai_id: id,
+              nama_lengkap: (pegMap[id] && pegMap[id].nama_lengkap) || id,
+              jabatan: (pegMap[id] && pegMap[id].jabatan) || ''
+            })),
+            'nama_lengkap'
+          );
+          const uniqueSet = new Set([t.ketua_tim_id, s.pj_id].concat(anggotaIds).filter(Boolean));
+          return Object.assign({}, s, {
+            nama_pj: (pegMap[s.pj_id] && pegMap[s.pj_id].nama_lengkap) || '-',
+            anggota_ids: anggotaIds,
+            anggota_list: anggotaList,
+            total_unik: uniqueSet.size
+          });
+        });
+
+      return Object.assign({}, t, { nama_ketua: ketua.nama_lengkap || '-', sub_tim: items });
+    });
+
+    const pegawaiOptions = this.sortByNama_(
+      pegawaiList
+        .filter(p => p.status_aktif === true || String(p.status_aktif).toUpperCase() === 'TRUE')
+        .map(p => ({ id: p.pegawai_id, nama: p.nama_lengkap, jabatan: p.jabatan || '' })),
+      'nama'
+    );
+
+    return { isAdmin: this.isAdmin_(sessionUser), timList: timEnriched, pegawaiOptions };
+  },
+
+  saveTim(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    if (!payload.nama_tim || !payload.ketua_tim_id) {
+      throw { code: 400, message: 'Nama Tim Besar dan Ketua Tim wajib diisi.' };
+    }
+    const rowData = {
+      nama_tim: String(payload.nama_tim).trim(),
+      ketua_tim_id: payload.ketua_tim_id,
+      deskripsi: String(payload.deskripsi || '').trim(),
+      status_aktif: true
+    };
+    return SheetRepository.withScriptLock(() => {
+      if (payload.tim_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.TIM, 'tim_id', payload.tim_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'MASTER_TIM', aksi: 'UPDATE', targetId: payload.tim_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengupdate tim besar '${rowData.nama_tim}'.`
+        });
+        return res.after;
+      } else {
+        const created = Object.assign({ tim_id: SheetRepository.generateId('TIM') }, rowData);
+        SheetRepository.insert(Config.SHEETS.TIM, created);
+        AuditService.record({
+          user: sessionUser, modul: 'MASTER_TIM', aksi: 'CREATE', targetId: created.tim_id, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambahkan tim besar baru '${created.nama_tim}'.`
+        });
+        return created;
+      }
+    });
+  },
+
+  deleteTim(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    if (!payload.tim_id) throw { code: 400, message: 'tim_id wajib diisi.' };
+
+    return SheetRepository.withScriptLock(() => {
+      const del = SheetRepository.deleteById(Config.SHEETS.TIM, 'tim_id', payload.tim_id);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_TIM', aksi: 'DELETE', targetId: payload.tim_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus tim besar '${del.nama_tim || payload.tim_id}'.`
+      });
+      return { deleted: true, tim_id: payload.tim_id };
+    });
+  },
+
+  saveStruktur(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    if (!payload.tim_id || !payload.nama_sub_tim || !payload.pj_id) throw { code: 400, message: 'Tim, Nama Sub-Tim/Kegiatan, dan PJ wajib diisi.' };
+    const anggotaIds = Array.isArray(payload.anggota_ids) ? payload.anggota_ids : [];
+    const rowData = { tim_id: payload.tim_id, nama_sub_tim: String(payload.nama_sub_tim).trim(), pj_id: payload.pj_id, anggota_ids_json: JSON.stringify(anggotaIds), status_aktif: true };
+
+    return SheetRepository.withScriptLock(() => {
+      if (payload.struktur_id) {
+        const res = SheetRepository.updateById(Config.SHEETS.STRUKTUR_TIM, 'struktur_id', payload.struktur_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'STRUKTUR_TIM', aksi: 'UPDATE', targetId: payload.struktur_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengupdate struktur '${rowData.nama_sub_tim}'.`
+        });
+        return res.after;
+      } else {
+        const created = Object.assign({ struktur_id: SheetRepository.generateId('STR') }, rowData);
+        SheetRepository.insert(Config.SHEETS.STRUKTUR_TIM, created);
+        AuditService.record({
+          user: sessionUser, modul: 'STRUKTUR_TIM', aksi: 'CREATE', targetId: created.struktur_id, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambahkan sub-tim '${created.nama_sub_tim}'.`
+        });
+        return created;
+      }
+    });
+  },
+
+  deleteStruktur(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    return SheetRepository.withScriptLock(() => {
+      const del = SheetRepository.deleteById(Config.SHEETS.STRUKTUR_TIM, 'struktur_id', payload.struktur_id);
+      AuditService.record({
+        user: sessionUser, modul: 'STRUKTUR_TIM', aksi: 'DELETE', targetId: payload.struktur_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus sub-tim '${del.nama_sub_tim || payload.struktur_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  /* ==================== 3. DATABASE PEGAWAI ==================== */
+
+  listPegawai(sessionUser) {
+    const raw = SheetRepository.getAll(Config.SHEETS.PEGAWAI, false);
+    const list = this.sortByNama_(
+      raw.map(p => {
+        const copy = Object.assign({}, p);
+        const hashVal = String(copy.password_hash || '').trim();
+        copy.has_password = Boolean(hashVal);
+        delete copy.password_hash;
+        return copy;
+      }),
+      'nama_lengkap'
+    );
+
+    return { isAdmin: this.isAdmin_(sessionUser), isSuperAdmin: sessionUser.role === Config.ROLES.SUPER_ADMIN, pegawai: list };
+  },
+
+  savePegawai(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const cleanNip = String(payload.nip_baru || '').replace(/\s+/g, '').trim();
+    const nama = String(payload.nama_lengkap || '').trim();
+    if (!cleanNip || !nama) throw { code: 400, message: 'NIP Baru dan Nama Lengkap wajib diisi.' };
+
+    return SheetRepository.withScriptLock(() => {
+      this.ensureTextColumns_(Config.SHEETS.PEGAWAI, ['nip_baru', 'nip_lama', 'nik', 'no_rekening', 'no_hp', 'password_hash']);
+      const all = SheetRepository.getAll(Config.SHEETS.PEGAWAI, false);
+
+      const dup = all.find(p =>
+        String(p.nip_baru || '').replace(/\s+/g, '') === cleanNip &&
+        String(p.pegawai_id) !== String(payload.pegawai_id || '')
+      );
+      if (dup) throw { code: 409, message: `NIP Baru '${cleanNip}' sudah terdaftar atas nama ${dup.nama_lengkap}.` };
+
+      const targetId = payload.pegawai_id || SheetRepository.generateId('PEG');
+      let fotoFileId = payload.foto_file_id || '';
+      if (payload.foto_base64 && payload.foto_mime) {
+        const up = DriveService.uploadFotoPetugas({ tipe: 'Pegawai', refId: targetId, base64Data: payload.foto_base64, mimeType: payload.foto_mime });
+        fotoFileId = up.fileId;
+      }
+
+      const rowData = {
+        nip_baru: cleanNip, nip_lama: String(payload.nip_lama || '').trim(), nama_lengkap: nama,
+        nik: String(payload.nik || '').trim(), status_pegawai: payload.status_pegawai || 'PNS',
+        jabatan: String(payload.jabatan || '').trim(), golongan: String(payload.golongan || '').trim(),
+        email_kantor: String(payload.email_kantor || '').trim(), nama_bank: String(payload.nama_bank || '').trim(),
+        no_rekening: String(payload.no_rekening || '').trim(), no_hp: String(payload.no_hp || '').trim(),
+        foto_file_id: fotoFileId, status_aktif: payload.status_aktif !== undefined ? Boolean(payload.status_aktif) : true
+      };
+
+      if (sessionUser.role === Config.ROLES.SUPER_ADMIN) {
+        if (payload.role) rowData.role = payload.role;
+      } else if (!payload.pegawai_id) {
+        rowData.role = payload.role === Config.ROLES.ADMIN ? Config.ROLES.ADMIN : Config.ROLES.OPERATOR;
+      }
+
+      const passInput = String(payload.password_plain || '').trim();
+      let passwordChanged = false;
+      if (passInput.length > 0) {
+        if (passInput.length < 6) {
+          throw { code: 400, message: 'Password minimal 6 karakter.' };
+        }
+        rowData.password_hash = AuthMiddleware.hashPassword(cleanNip, passInput);
+        passwordChanged = true;
+      } else if (!payload.pegawai_id) {
+        const defaultPass = cleanNip.slice(-6) || 'Tapsel2026!';
+        rowData.password_hash = AuthMiddleware.hashPassword(cleanNip, defaultPass);
+        passwordChanged = true;
+      }
+
+      if (payload.pegawai_id) {
+        const existingPeg = all.find(p => String(p.pegawai_id) === String(payload.pegawai_id));
+        if (!rowData.password_hash && existingPeg && String(existingPeg.password_hash || '').trim()) {
+          rowData.password_hash = String(existingPeg.password_hash).trim();
+        }
+        const res = SheetRepository.updateById(Config.SHEETS.PEGAWAI, 'pegawai_id', payload.pegawai_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'MASTER_PEGAWAI', aksi: 'UPDATE', targetId: payload.pegawai_id,
+          before: res.before, after: res.after,
+          keterangan: `${sessionUser.nama_lengkap} mengupdate data pegawai '${nama}' (${cleanNip})${passwordChanged ? ' dan mengatur password baru' : ''}.`
+        });
+        return { pegawai_id: payload.pegawai_id, passwordChanged: passwordChanged };
+      } else {
+        const created = Object.assign({ pegawai_id: targetId, role: rowData.role || Config.ROLES.OPERATOR, last_login: '' }, rowData);
+        SheetRepository.insert(Config.SHEETS.PEGAWAI, created);
+        AuditService.record({
+          user: sessionUser, modul: 'MASTER_PEGAWAI', aksi: 'CREATE', targetId: targetId, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambahkan pegawai baru '${nama}' (${cleanNip}).`
+        });
+        return { pegawai_id: targetId, passwordChanged: passwordChanged };
+      }
+    });
+  },
+
+  deletePegawai(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN]);
+    if (String(payload.pegawai_id) === String(sessionUser.pegawai_id)) {
+      throw { code: 400, message: 'Anda tidak dapat menghapus akun Anda sendiri.' };
+    }
+    return SheetRepository.withScriptLock(() => {
+      const del = SheetRepository.deleteById(Config.SHEETS.PEGAWAI, 'pegawai_id', payload.pegawai_id);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_PEGAWAI', aksi: 'DELETE', targetId: payload.pegawai_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus pegawai '${del.nama_lengkap || payload.pegawai_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  importPegawai(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (!rows.length) throw { code: 400, message: 'Tidak ada baris data untuk diimpor.' };
+
+    return SheetRepository.withScriptLock(() => {
+      this.ensureTextColumns_(Config.SHEETS.PEGAWAI, ['nip_baru', 'nip_lama', 'nik', 'no_rekening', 'no_hp', 'password_hash']);
+      const existingNips = new Set(
+        SheetRepository.getAll(Config.SHEETS.PEGAWAI, false).map(p => String(p.nip_baru || '').replace(/\s+/g, ''))
+      );
+
+      const toInsert = [];
+      let skipped = 0;
+
+      rows.forEach(r => {
+        const nip = String(r.nip_baru || r['NIP Baru'] || r['NIP BARU'] || '').replace(/\s+/g, '').trim();
+        const nama = String(r.nama_lengkap || r['Nama Lengkap'] || r['NAMA LENGKAP'] || '').trim();
+        if (!nip || !nama || existingNips.has(nip)) { skipped++; return; }
+
+        existingNips.add(nip);
+        const passPlain = String(r.password || r['Password'] || nip.slice(-6) || 'Tapsel2026!').trim();
+        toInsert.push({
+          pegawai_id: SheetRepository.generateId('PEG'),
+          nip_baru: nip, nip_lama: String(r.nip_lama || r['NIP Lama'] || '').trim(),
+          nama_lengkap: nama, nik: String(r.nik || r['NIK'] || '').trim(),
+          status_pegawai: String(r.status_pegawai || r['Status Pegawai'] || 'PNS').trim(),
+          jabatan: String(r.jabatan || r['Jabatan'] || '').trim(),
+          golongan: String(r.golongan || r['Golongan'] || '').trim(),
+          email_kantor: String(r.email_kantor || r['Email Kantor'] || r['Email'] || '').trim(),
+          nama_bank: String(r.nama_bank || r['Nama Bank'] || '').trim(),
+          no_rekening: String(r.no_rekening || r['Nomor Rekening'] || '').trim(),
+          no_hp: String(r.no_hp || r['Nomor Handphone'] || '').trim(),
+          foto_file_id: '', role: Config.ROLES.OPERATOR,
+          password_hash: AuthMiddleware.hashPassword(nip, passPlain),
+          status_aktif: true, last_login: ''
+        });
+      });
+
+      if (toInsert.length) SheetRepository.insertBatch(Config.SHEETS.PEGAWAI, toInsert);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_PEGAWAI', aksi: 'IMPORT_EXCEL', targetId: 'BATCH',
+        after: { inserted: toInsert.length, skipped },
+        keterangan: `${sessionUser.nama_lengkap} mengimpor ${toInsert.length} data pegawai dari Excel (${skipped} dilewati).`
+      });
+      return { inserted: toInsert.length, skipped };
+    });
+  },
+
+  /* ==================== 4. DATABASE MITRA ==================== */
+
+  listMitra(sessionUser) {
+    const mitraList = SheetRepository.getAll(Config.SHEETS.MITRA, false);
+    const penugasan = SheetRepository.getAll(Config.SHEETS.PETUGAS_MONITORING, false);
+    const kegiatan = SheetRepository.getAll(Config.SHEETS.KEGIATAN, true);
+
+    const kegMap = {};
+    kegiatan.forEach(k => { kegMap[k.kegiatan_id] = k.nama_kegiatan; });
+
+    const riwayatMap = {};
+    penugasan.forEach(p => {
+      if (p.tipe_petugas === 'Mitra') {
+        const id = String(p.ref_petugas_id);
+        if (!riwayatMap[id]) riwayatMap[id] = new Set();
+        riwayatMap[id].add(kegMap[p.kegiatan_id] || p.kegiatan_id);
+      }
+    });
+
+    const enriched = mitraList.map(m => Object.assign({}, m, {
+      bintang: Number(m.bintang) || 0,
+      kegiatan_diikuti: riwayatMap[String(m.mitra_id)] ? Array.from(riwayatMap[String(m.mitra_id)]).join(', ') : '-'
+    }));
+
+    return { isAdmin: this.isAdmin_(sessionUser), mitra: enriched };
+  },
+
+  saveMitra(sessionUser, payload) {
+    const isAdmin = this.isAdmin_(sessionUser);
+    const isUpdate = Boolean(payload.mitra_id);
+
+    if (!isAdmin && !isUpdate) {
+      throw { code: 403, message: 'Akses ditolak. Role user hanya dapat mengupdate bintang, catatan, dan foto mitra.' };
+    }
+
+    return SheetRepository.withScriptLock(() => {
+      this.ensureTextColumns_(Config.SHEETS.MITRA, ['no_hp', 'no_rekening', 'keterangan_update']);
+      const now = SheetRepository.nowTimestamp();
+
+      if (isUpdate) {
+        const all = SheetRepository.getAll(Config.SHEETS.MITRA, false);
+        const existing = all.find(m => String(m.mitra_id) === String(payload.mitra_id));
+        if (!existing) throw { code: 404, message: 'Data mitra tidak ditemukan.' };
+
+        let fotoFileId = existing.foto_file_id || '';
+        let fotoUpdated = false;
+        if (payload.foto_base64 && payload.foto_mime) {
+          const up = DriveService.uploadFotoPetugas({
+            tipe: 'Mitra', refId: existing.mitra_id, base64Data: payload.foto_base64, mimeType: payload.foto_mime
+          });
+          fotoFileId = up.fileId;
+          fotoUpdated = true;
+        }
+
+        const nextBintang = payload.bintang !== undefined ? Math.min(5, Math.max(1, Number(payload.bintang) || 3)) : (Number(existing.bintang) || 3);
+        const nextCatatan = payload.catatan_petugas !== undefined ? String(payload.catatan_petugas).trim() : String(existing.catatan_petugas || '');
+
+        const changedParts = [];
+        if (nextBintang !== (Number(existing.bintang) || 0)) changedParts.push(`Bintang (${nextBintang}/5)`);
+        if (nextCatatan !== String(existing.catatan_petugas || '')) changedParts.push('Catatan Petugas');
+        if (fotoUpdated) changedParts.push('Foto Profil');
+
+        const ketUpdate = `Diupdate oleh ${sessionUser.nama_lengkap} (${sessionUser.nip_baru}) pada ${now}` +
+          (changedParts.length ? ` — Mengupdate: ${changedParts.join(', ')}` : '');
+
+        let rowData;
+        if (isAdmin) {
+          const nama = String(payload.nama_mitra || existing.nama_mitra || '').trim();
+          if (!nama) throw { code: 400, message: 'Nama Mitra wajib diisi.' };
+          rowData = {
+            nama_mitra: nama,
+            bintang: nextBintang,
+            no_hp: payload.no_hp !== undefined ? String(payload.no_hp).trim() : existing.no_hp,
+            email: payload.email !== undefined ? String(payload.email).trim() : existing.email,
+            nama_bank: payload.nama_bank !== undefined ? String(payload.nama_bank).trim() : existing.nama_bank,
+            no_rekening: payload.no_rekening !== undefined ? String(payload.no_rekening).trim() : existing.no_rekening,
+            kecamatan_asal: payload.kecamatan_asal !== undefined ? String(payload.kecamatan_asal).trim() : existing.kecamatan_asal,
+            desa_asal: payload.desa_asal !== undefined ? String(payload.desa_asal).trim() : existing.desa_asal,
+            catatan_petugas: nextCatatan,
+            foto_file_id: fotoFileId,
+            keterangan_update: ketUpdate
+          };
+        } else {
+          rowData = {
+            bintang: nextBintang,
+            catatan_petugas: nextCatatan,
+            foto_file_id: fotoFileId,
+            keterangan_update: ketUpdate
+          };
+        }
+
+        const res = SheetRepository.updateById(Config.SHEETS.MITRA, 'mitra_id', existing.mitra_id, rowData);
+        AuditService.record({
+          user: sessionUser, modul: 'MASTER_MITRA', aksi: 'UPDATE', targetId: existing.mitra_id,
+          before: res.before, after: res.after,
+          keterangan: `${ketUpdate} pada mitra '${existing.nama_mitra}'.`
+        });
+        return res.after;
+      } else {
+        const nama = String(payload.nama_mitra || '').trim();
+        if (!nama) throw { code: 400, message: 'Nama Mitra wajib diisi.' };
+        const targetId = SheetRepository.generateId('MTR');
+
+        let fotoFileId = '';
+        if (payload.foto_base64 && payload.foto_mime) {
+          const up = DriveService.uploadFotoPetugas({
+            tipe: 'Mitra', refId: targetId, base64Data: payload.foto_base64, mimeType: payload.foto_mime
+          });
+          fotoFileId = up.fileId;
+        }
+
+        const created = {
+          mitra_id: targetId,
+          nama_mitra: nama,
+          bintang: Math.min(5, Math.max(1, Number(payload.bintang) || 3)),
+          no_hp: String(payload.no_hp || '').trim(),
+          email: String(payload.email || '').trim(),
+          nama_bank: String(payload.nama_bank || '').trim(),
+          no_rekening: String(payload.no_rekening || '').trim(),
+          kecamatan_asal: String(payload.kecamatan_asal || '').trim(),
+          desa_asal: String(payload.desa_asal || '').trim(),
+          catatan_petugas: String(payload.catatan_petugas || '').trim(),
+          foto_file_id: fotoFileId,
+          keterangan_update: `Dibuat oleh ${sessionUser.nama_lengkap} (${sessionUser.nip_baru}) pada ${now}`,
+          status_aktif: true
+        };
+
+        SheetRepository.insert(Config.SHEETS.MITRA, created);
+        AuditService.record({
+          user: sessionUser, modul: 'MASTER_MITRA', aksi: 'CREATE', targetId: targetId, after: created,
+          keterangan: `${sessionUser.nama_lengkap} menambahkan mitra baru '${nama}'.`
+        });
+        return created;
+      }
+    });
+  },
+
+  deleteMitra(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    return SheetRepository.withScriptLock(() => {
+      const del = SheetRepository.deleteById(Config.SHEETS.MITRA, 'mitra_id', payload.mitra_id);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_MITRA', aksi: 'DELETE', targetId: payload.mitra_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus mitra '${del.nama_mitra || payload.mitra_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  importMitra(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (!rows.length) throw { code: 400, message: 'Tidak ada baris data untuk diimpor.' };
+
+    return SheetRepository.withScriptLock(() => {
+      this.ensureTextColumns_(Config.SHEETS.MITRA, ['no_hp', 'no_rekening', 'keterangan_update']);
+      const existingIds = new Set(SheetRepository.getAll(Config.SHEETS.MITRA, false).map(m => String(m.mitra_id)));
+      const now = SheetRepository.nowTimestamp();
+
+      const toInsert = [];
+      let skipped = 0;
+
+      rows.forEach(r => {
+        const nama = String(r.nama_mitra || r['NAMA_MITRA'] || r['Nama Mitra'] || '').trim();
+        if (!nama) { skipped++; return; }
+
+        let id = String(r.mitra_id || r['ID_MITRA'] || '').trim() || SheetRepository.generateId('MTR');
+        if (existingIds.has(id)) { skipped++; return; }
+        existingIds.add(id);
+
+        toInsert.push({
+          mitra_id: id, nama_mitra: nama,
+          bintang: Math.min(5, Math.max(1, Number(r.bintang || r['BINTANG']) || 3)),
+          no_hp: String(r.no_hp || r['NO_HP'] || '').trim(),
+          email: String(r.email || r['EMAIL'] || '').trim(),
+          nama_bank: String(r.nama_bank || r['NAMA_BANK'] || '').trim(),
+          no_rekening: String(r.no_rekening || r['NO_REKENING'] || '').trim(),
+          kecamatan_asal: String(r.kecamatan_asal || r['KECAMATAN_ASAL'] || '').trim(),
+          desa_asal: String(r.desa_asal || r['DESA_ASAL'] || '').trim(),
+          catatan_petugas: String(r.catatan_petugas || r['CATATAN_PETUGAS'] || '').trim(),
+          foto_file_id: '',
+          keterangan_update: `Diimpor oleh ${sessionUser.nama_lengkap} (${sessionUser.nip_baru}) pada ${now}`,
+          status_aktif: true
+        });
+      });
+
+      if (toInsert.length) SheetRepository.insertBatch(Config.SHEETS.MITRA, toInsert);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_MITRA', aksi: 'IMPORT_EXCEL', targetId: 'BATCH',
+        after: { inserted: toInsert.length, skipped },
+        keterangan: `${sessionUser.nama_lengkap} mengimpor ${toInsert.length} data mitra dari Excel (${skipped} dilewati).`
+      });
+      return { inserted: toInsert.length, skipped };
+    });
+  },
+
+  /* ==================== 5. WILAYAH KECAMATAN & DESA ==================== */
+
+  listWilayah(sessionUser) {
+    let rows = [];
+    try { rows = SheetRepository.getAll(Config.SHEETS.WILAYAH, true); } catch (e) {}
+    const aktif = rows
+      .filter(w => w.status_aktif === true || String(w.status_aktif).toUpperCase() === 'TRUE' || w.status_aktif === '')
+      .sort((a, b) => String(a.nama_kecamatan).localeCompare(String(b.nama_kecamatan)) || String(a.nama_desa).localeCompare(String(b.nama_desa)));
+    return { isAdmin: this.isAdmin_(sessionUser), wilayah: aktif };
+  },
+
+  saveWilayah(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const kec = String(payload.nama_kecamatan || '').trim();
+    const desa = String(payload.nama_desa || '').trim();
+    if (!kec || !desa) throw { code: 400, message: 'Nama Kecamatan dan Nama Desa wajib diisi.' };
+
+    return SheetRepository.withScriptLock(() => {
+      this.ensureTextColumns_(Config.SHEETS.WILAYAH, ['kode_kec', 'kode_desa']);
+      const created = {
+        wilayah_id: SheetRepository.generateId('WIL'),
+        kode_kec: String(payload.kode_kec || '').trim(), nama_kecamatan: kec,
+        kode_desa: String(payload.kode_desa || '').trim(), nama_desa: desa,
+        status_aktif: true
+      };
+      SheetRepository.insert(Config.SHEETS.WILAYAH, created);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_WILAYAH', aksi: 'CREATE', targetId: created.wilayah_id, after: created,
+        keterangan: `${sessionUser.nama_lengkap} menambahkan wilayah '${kec} - ${desa}'.`
+      });
+      return created;
+    });
+  },
+
+  deleteWilayah(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    return SheetRepository.withScriptLock(() => {
+      const del = SheetRepository.deleteById(Config.SHEETS.WILAYAH, 'wilayah_id', payload.wilayah_id);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_WILAYAH', aksi: 'DELETE', targetId: payload.wilayah_id, before: del,
+        keterangan: `${sessionUser.nama_lengkap} menghapus wilayah '${del.nama_kecamatan || ''} - ${del.nama_desa || payload.wilayah_id}'.`
+      });
+      return { deleted: true };
+    });
+  },
+
+  importWilayah(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (!rows.length) throw { code: 400, message: 'Tidak ada data wilayah untuk diimpor.' };
+
+    return SheetRepository.withScriptLock(() => {
+      this.ensureTextColumns_(Config.SHEETS.WILAYAH, ['kode_kec', 'kode_desa']);
+      const existingSet = new Set(
+        SheetRepository.getAll(Config.SHEETS.WILAYAH, false)
+          .map(w => `${String(w.nama_kecamatan).toLowerCase()}|${String(w.nama_desa).toLowerCase()}`)
+      );
+      const toInsert = [];
+      let skipped = 0;
+
+      rows.forEach(r => {
+        const kec = String(r.nama_kecamatan || r['KECAMATAN'] || r['Kecamatan'] || '').trim();
+        const desa = String(r.nama_desa || r['DESA'] || r['Desa'] || r['Desa/Kelurahan'] || '').trim();
+        const key = `${kec.toLowerCase()}|${desa.toLowerCase()}`;
+        if (!kec || !desa || existingSet.has(key)) { skipped++; return; }
+        existingSet.add(key);
+        toInsert.push({
+          wilayah_id: SheetRepository.generateId('WIL'),
+          kode_kec: String(r.kode_kec || r['KODE_KEC'] || '').trim(), nama_kecamatan: kec,
+          kode_desa: String(r.kode_desa || r['KODE_DESA'] || '').trim(), nama_desa: desa,
+          status_aktif: true
+        });
+      });
+
+      if (toInsert.length) SheetRepository.insertBatch(Config.SHEETS.WILAYAH, toInsert);
+      AuditService.record({
+        user: sessionUser, modul: 'MASTER_WILAYAH', aksi: 'IMPORT_EXCEL', targetId: 'BATCH',
+        after: { inserted: toInsert.length, skipped },
+        keterangan: `${sessionUser.nama_lengkap} mengimpor ${toInsert.length} wilayah dari Excel (${skipped} dilewati).`
+      });
+      return { inserted: toInsert.length, skipped };
+    });
+  },
+
+  /* ==================== 6. PENGATURAN MENU MAINTENANCE ==================== */
+
+  listMenuConfig(sessionUser) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const rows = SheetRepository.getAll(Config.SHEETS.CONFIG_MENU, false).map(r => Object.assign({}, r, {
+      is_maintenance: r.is_maintenance === true || String(r.is_maintenance).toUpperCase() === 'TRUE'
+    }));
+    return { menus: rows };
+  },
+
+  saveMenuConfig(sessionUser, payload) {
+    AuthMiddleware.requireRole(sessionUser, [Config.ROLES.SUPER_ADMIN, Config.ROLES.ADMIN]);
+    const items = Array.isArray(payload.menus) ? payload.menus : [];
+    if (!items.length) throw { code: 400, message: 'Daftar menu kosong.' };
+
+    return SheetRepository.withScriptLock(() => {
+      const now = SheetRepository.nowTimestamp();
+      const maintNames = [];
+      items.forEach(m => {
+        if (!m.menu_key) return;
+        if (m.is_maintenance) maintNames.push(m.menu_key);
+        SheetRepository.updateById(Config.SHEETS.CONFIG_MENU, 'menu_key', m.menu_key, {
+          is_maintenance: Boolean(m.is_maintenance),
+          pesan_maintenance: String(m.pesan_maintenance || 'Menu sedang dalam pemeliharaan (Maintenance).').trim(),
+          updated_by: sessionUser.nip_baru,
+          updated_at: now
+        });
+      });
+      AuditService.record({
+        user: sessionUser, modul: 'CONFIG_MENU', aksi: 'UPDATE_MAINTENANCE', targetId: 'ALL_MENUS', after: items,
+        keterangan: `${sessionUser.nama_lengkap} memperbarui status maintenance menu (Aktif maint: ${maintNames.join(', ') || 'Tidak ada'}).`
+      });
+      return { menuConfig: getMenuConfigSafe_() };
+    });
+  },
+
+  /* ==================== 7. LOG AKTIVITAS (AUDIT) ==================== */
+
+  listAudit(sessionUser, payload) {
+    const all = SheetRepository.getAll(Config.SHEETS.AUDIT_LOGS, false);
+    const limit = Math.min(300, Number(payload.limit) || 150);
+    const enriched = all.slice().reverse().slice(0, limit).map(l => {
+      const ket = l.keterangan || `${l.nama_user || 'User'} melakukan ${l.aksi} pada ${l.modul} (${l.target_id}) pada ${l.timestamp}.`;
+      return Object.assign({}, l, { keterangan: ket });
+    });
+    return { logs: enriched, total: all.length };
+  }
+};

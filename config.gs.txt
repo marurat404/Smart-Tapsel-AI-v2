@@ -1,0 +1,69 @@
+const Config = {
+  SHEETS: {
+    PEGAWAI: 'Master_Pegawai',
+    MITRA: 'Master_Mitra',
+    WILAYAH: 'Master_Wilayah',
+    KATEGORI_LINKS: 'Kategori_Links',
+    APP_LINKS: 'App_Links',
+    TIM: 'Master_Tim',
+    STRUKTUR_TIM: 'Struktur_Tim_Anggota',
+    KEGIATAN: 'Kegiatan',
+    TAHAP: 'Master_Tahap',
+    TEMPLATE_SUB: 'Template_SubKegiatan',
+    SUB_KEGIATAN: 'Sub_Kegiatan',
+    PETUGAS_MONITORING: 'Petugas_Monitoring',
+    CONFIG_HONOR: 'Config_Honor',
+    UPLOAD_LAPORAN: 'Upload_Laporan',
+    ALBUM_DOKUMENTASI: 'Album_Dokumentasi',
+    CONFIG_MENU: 'Config_Menu',
+    AUDIT_LOGS: 'Audit_Logs'
+  },
+
+  ROLES: {
+    SUPER_ADMIN: 'Super Admin',
+    ADMIN: 'Admin',
+    OPERATOR: 'Operator'
+  },
+
+  DEFAULT_TAHAPAN: [
+    { urutan: 1, nama_tahap: '1. Tahap Persiapan',        tipe_tahap: 'SUB_KEGIATAN' },
+    { urutan: 2, nama_tahap: '2. Tahap Pelaksanaan',      tipe_tahap: 'SUB_KEGIATAN' },
+    { urutan: 3, nama_tahap: '3. Monitoring Pelaksanaan', tipe_tahap: 'PETUGAS_MONITORING' },
+    { urutan: 4, nama_tahap: '4. Tahap Pembayaran',       tipe_tahap: 'SUB_KEGIATAN' }
+  ],
+
+  CACHE_TTL: {
+    MASTER_DATA: 300,
+    SESSION: 21600
+  },
+
+  DEFAULT_HONOR_MAX: 3551000,
+
+  getProp(key, required = false) {
+    const val = PropertiesService.getScriptProperties().getProperty(key);
+    if (required && !val) {
+      throw { code: 500, message: `Properti Skrip '${key}' belum diatur di Setelan Proyek.` };
+    }
+    return val;
+  },
+
+  computeStatus(target, realisasi, tglAkhir) {
+    const t = Number(target) || 0;
+    const r = Number(realisasi) || 0;
+    if (t > 0 && r >= t) return 'Selesai';
+
+    const todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    const akhirStr = String(tglAkhir || '').trim();
+    if (akhirStr && todayStr > akhirStr) return 'Terlambat';
+
+    if (r > 0) return 'On Proses';
+    return 'Belum Mulai';
+  },
+
+  computeProgress(target, realisasi) {
+    const t = Number(target) || 0;
+    const r = Number(realisasi) || 0;
+    if (t <= 0) return 0;
+    return Math.min(100, Math.max(0, Math.round((r / t) * 100)));
+  }
+};
